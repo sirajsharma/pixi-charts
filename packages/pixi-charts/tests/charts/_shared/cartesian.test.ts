@@ -55,7 +55,9 @@ import {
   DEFAULT_WIDTH,
   buildCartesianHitTester,
   buildCartesianSetup,
+  buildCartesianAxisPrep,
   buildCartesianSeries,
+  toDate,
   formatCartesianTooltip,
   resolveHeight,
   resolveMargin,
@@ -127,6 +129,58 @@ describe('buildCartesianSetup — series grouping', () => {
     const { xAxis, yAxis } = buildCartesianSetup(spec(), 400, 300);
     expect(xAxis).toBeInstanceOf(Axis);
     expect(yAxis).toBeInstanceOf(Axis);
+  });
+});
+
+describe('UTC temporal axes', () => {
+  it.each(['line', 'area'] as const)(
+    'uses UTC instants, calendar ticks and labels on %s',
+    (type) => {
+      const dates = [
+        '2024-03-09',
+        '2024-03-10T00:00',
+        '2024-03-09T16:00:00-08:00',
+        new Date('2024-03-11T00:00:00Z'),
+        Date.UTC(2024, 2, 12),
+      ];
+      const chartSpec = spec({
+        type,
+        data: dates.map((x, y) => ({ x, y })),
+        encoding: {
+          x: { field: 'x', type: 'temporal', utc: true },
+          y: { field: 'y', type: 'quantitative' },
+        },
+      });
+      const series = buildCartesianSeries(chartSpec);
+      const { xAdapter, yAdapter, xAxisOpts } = buildCartesianAxisPrep(chartSpec, series, 720, 536);
+      const days = [9, 10, 11, 12].map((day) => Date.UTC(2024, 2, day));
+      expect(xAdapter.ticks(3).map(Number)).toEqual(days);
+      expect(xAdapter.ticks(3).map((v) => xAxisOpts.tickFormat!(v))).toEqual([
+        'Mar 09',
+        'Mar 10',
+        'Mar 11',
+        'Mar 12',
+      ]);
+      expect(series[0]!.points.map((p) => xAdapter.scale(p.xRaw))).toEqual([0, 240, 240, 480, 720]);
+      const hit = buildCartesianHitTester(
+        series,
+        xAdapter,
+        yAdapter,
+        20,
+      )({ x: 240, y: yAdapter.scale(1) });
+      expect(formatCartesianTooltip('x', 'y', 'temporal', hit!, true)).toBe(
+        'x: Mar 10, 2024 • y: 1',
+      );
+    },
+  );
+  it('preserves local interpretation when utc is omitted and keeps explicit instants', () => {
+    const wallTime = '2024-03-10T00:30:00.001';
+    expect(toDate(wallTime)).toEqual(new Date(2024, 2, 10, 0, 30, 0, 1));
+    expect(toDate(wallTime, true)).toEqual(new Date(Date.UTC(2024, 2, 10, 0, 30, 0, 1)));
+    const date = new Date('2024-03-10T07:30:00Z');
+    expect(toDate(date, true)).toBe(date);
+    expect(toDate(date.getTime(), true)).toEqual(date);
+    expect(toDate('2024-03-10T08:30:00+01:00', true)).toEqual(date);
   });
 });
 

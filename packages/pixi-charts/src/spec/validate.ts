@@ -34,6 +34,7 @@ const encodingFieldSchema = z.object({
   field: z.string(),
   type: fieldTypeSchema,
   labelField: z.string().optional(),
+  utc: z.boolean().optional(),
 });
 
 const colorEncodingSchema = z.object({

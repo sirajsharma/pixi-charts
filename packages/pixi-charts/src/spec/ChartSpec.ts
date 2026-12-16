@@ -39,6 +39,8 @@ export interface EncodingField {
   type: FieldType;
   /** Optional tick label column for a categorical axis. The field still identifies each band. */
   labelField?: string;
+  /** Use UTC to interpret timezone-less ISO times and to generate temporal ticks and labels. */
+  utc?: boolean;
 }
 
 /**
