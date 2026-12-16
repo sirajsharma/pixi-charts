@@ -18,6 +18,7 @@ describe('validateChartSpec — happy path', () => {
   it('returns a typed spec for a valid line spec', () => {
     const result = validateChartSpec(validLineSpec);
     expect(result).toEqual(validLineSpec);
+    expect(result.data[0]).toBe(validLineSpec.data[0]);
     expect(result.type).toBe('line');
     expect(result.encoding.x?.field).toBe('date');
   });
@@ -75,6 +76,19 @@ describe('validateChartSpec — area-specific encoding requirements', () => {
 });
 
 describe('validateChartSpec — type/enum failures', () => {
+  it('reports the index of a malformed row', () => {
+    const spec = { ...validLineSpec, data: [validLineSpec.data[0], null] };
+    expect(() => validateChartSpec(spec)).toThrow(/data\.1/);
+  });
+
+  it('accepts infinite numeric options but rejects NaN outside the pie options', () => {
+    const spec = { ...validLineSpec, options: { pointRadius: Infinity } };
+    expect(validateChartSpec(spec).options?.pointRadius).toBe(Infinity);
+    expect(() => validateChartSpec({ ...spec, options: { pointRadius: NaN } })).toThrow(
+      /options\.pointRadius/,
+    );
+  });
+
   it('throws and lists allowed types when type is invalid', () => {
     const spec = { ...validLineSpec, type: 'bogus' };
     let caught: ChartSpecValidationError | null = null;
