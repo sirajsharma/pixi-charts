@@ -1,5 +1,12 @@
 # pixi-charts
 
+## 0.3.1
+
+### Patch Changes
+
+- 6d2eae3: Render charts at a minimum of 2× resolution for sharper lines and labels on standard-density displays. Follow higher device pixel ratios as browser zoom or displays change.
+- 6d2eae3: Upgrade the chart-spec validator to Zod 4.6.7 to address [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+
 ## 0.3.0
 
 ### Minor Changes

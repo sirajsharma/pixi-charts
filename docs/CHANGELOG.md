@@ -1,5 +1,12 @@
 # docs
 
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies [6d2eae3]
+  - pixi-charts@0.3.1
+
 ## 0.0.5
 
 ### Patch Changes
