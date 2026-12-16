@@ -5,6 +5,7 @@ description: Compare discrete categories at a glance.
 
 import { LiveChart } from '../../../components/LiveChart';
 import { SpecBlock } from '../../../components/SpecBlock';
+import { categoryLabelsSpec } from '../../../examples/category-labels';
 import { barVerticalSpec } from '../../../examples/bar-vertical';
 import { barHorizontalSpec } from '../../../examples/bar-horizontal';
 
@@ -35,6 +36,14 @@ They're the wrong pick when the x-axis is continuous (line or area carries the t
 `size` and `value` are not used by bar charts.
 
 See [`ChartEncoding`](/api/interfaces/chartencoding/) and [`ChartOptions`](/api/interfaces/chartoptions/) for the full type shapes (including `orientation`), or [`BarChart`](/api/classes/barchart/) for the imperative API.
+
+## Display labels
+
+Use `field` for the unique band key and `labelField` for its tick text. These two sensors share a room name and occupy separate bands. A repeated key uses its first non-null label in input order, falling back to the key.
+
+<LiveChart client:only="react" spec={categoryLabelsSpec} height={240} ariaLabel="Readings from two lobby sensors" />
+
+<SpecBlock client:only="react" spec={categoryLabelsSpec} />
 
 ## Horizontal bars
 

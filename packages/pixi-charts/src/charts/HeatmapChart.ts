@@ -17,6 +17,7 @@ import { bandAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
+import { categoryLabels, fitBandLabel } from './_shared/categoryLabels.js';
 import { measureBandAxisMargin } from '../core/text.js';
 import { resolveTheme } from '../core/theme.js';
 import type { ChartSpec } from '../spec/ChartSpec.js';
@@ -416,9 +417,21 @@ export class HeatmapChart extends Chart {
     // Pre-measure both band axes' labels so the left margin fits the widest
     // y-category and the bottom margin fits the (rotated-or-not) x-category
     // labels.
+    const xLabel = categoryLabels(this.spec, this.spec.encoding.x);
+    const yLabel = categoryLabels(this.spec, this.spec.encoding.y);
     const labelStyle = { fontFamily: 'sans-serif', fontSize: 11 };
-    const yBandMargin = measureBandAxisMargin(yCategories, labelStyle, canvasW, 'cross-horizontal');
-    const xBandMargin = measureBandAxisMargin(xCategories, labelStyle, canvasH, 'cross-vertical');
+    const yBandMargin = measureBandAxisMargin(
+      yCategories.map(yLabel),
+      labelStyle,
+      canvasW,
+      'cross-horizontal',
+    );
+    const xBandMargin = measureBandAxisMargin(
+      xCategories.map(xLabel),
+      labelStyle,
+      canvasH,
+      'cross-vertical',
+    );
     margin.left = Math.max(margin.left, yBandMargin.margin);
     margin.bottom = Math.max(margin.bottom, xBandMargin.margin);
 
@@ -478,14 +491,16 @@ export class HeatmapChart extends Chart {
       gridColor: themeColors.grid,
     };
     const yTruncated = yBandMargin.truncated;
-    const xTruncated = xBandMargin.truncated;
     const xAxisOpts = {
       scale: xAdapter,
       orientation: 'bottom' as const,
       length: plotWidth,
       showChrome,
       ...chromeColors,
-      ...(xTruncated !== null ? { tickFormat: (v: string): string => xTruncated.get(v) ?? v } : {}),
+      tickFormat: (key: string) =>
+        this.spec.encoding.x?.labelField === undefined
+          ? key
+          : fitBandLabel(xLabel(key), xScale.bandwidth()),
       ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
     };
     const yAxisOpts = {
@@ -494,7 +509,7 @@ export class HeatmapChart extends Chart {
       length: plotHeight,
       showChrome,
       ...chromeColors,
-      ...(yTruncated !== null ? { tickFormat: (v: string): string => yTruncated.get(v) ?? v } : {}),
+      tickFormat: (key: string) => yTruncated?.get(yLabel(key)) ?? yLabel(key),
       ...(yTitle !== undefined && yTitle !== '' ? { title: yTitle } : {}),
     };
 

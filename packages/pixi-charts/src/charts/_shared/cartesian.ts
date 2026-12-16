@@ -3,6 +3,7 @@ import { format as d3format } from 'd3-format';
 import { scaleBand, scaleLinear, scaleTime } from 'd3-scale';
 import { timeFormat } from 'd3-time-format';
 
+import { categoryLabels, fitBandLabel } from './categoryLabels.js';
 import { Axis, type AxisOptions } from '../../core/Axis.js';
 import { getCategoricalColor, type CategoricalSchemeName } from '../../core/ColorScheme.js';
 import type { HitTester, Point } from '../../core/InteractionLayer.js';
@@ -181,8 +182,7 @@ export function buildCartesianScales(
   plotHeight: number,
   axisOpts: CartesianAxisOptions = {},
 ): CartesianSetup {
-  const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxis } = buildXAxis(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxis } = buildXAxis(series, spec, plotWidth, axisOpts);
   const { yAdapter, yAxis } = buildYAxis(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxis, yAxis, plotWidth, plotHeight };
 }
@@ -219,8 +219,7 @@ export function buildCartesianAxisPrep(
   plotHeight: number,
   axisOpts: CartesianAxisOptions = {},
 ): CartesianAxisPrep {
-  const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, spec, plotWidth, axisOpts);
   const { yAdapter, yAxisOpts } = buildYAxisOpts(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxisOpts, yAxisOpts, plotWidth, plotHeight };
 }
@@ -352,13 +351,14 @@ function axisColorOpts(axisOpts: CartesianAxisOptions): {
  */
 function buildXAxisOpts(
   series: readonly CartesianSeries[],
-  xType: FieldType,
+  spec: ChartSpec,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
 ): { xAdapter: ScaleAdapter<XValue>; xAxisOpts: AxisOptions<XValue> } {
   const showChrome = axisOpts.showAxes ?? true;
   const title = axisOpts.xTitle;
   const colorOpts = axisColorOpts(axisOpts);
+  const xType = spec.encoding.x?.type ?? 'quantitative';
 
   if (xType === 'temporal') {
     const dates = series.flatMap((s) => s.points.map((p) => p.xRaw as Date));
@@ -391,11 +391,15 @@ function buildXAxisOpts(
       }
     }
     const scale = scaleBand().domain(domain).range([0, plotWidth]).padding(0);
+    const label = categoryLabels(spec, spec.encoding.x);
     const adapter = bandAdapter(scale) as unknown as ScaleAdapter<XValue>;
     const opts: AxisOptions<XValue> = {
       scale: adapter,
       orientation: 'bottom',
       length: plotWidth,
+      ...(spec.encoding.x?.labelField !== undefined
+        ? { tickFormat: (v: XValue) => fitBandLabel(label(String(v)), scale.bandwidth()) }
+        : {}),
       showChrome,
       ...colorOpts,
       ...(title !== undefined ? { title } : {}),
@@ -425,11 +429,11 @@ function buildXAxisOpts(
  * with `new Axis(...)` for callers that want a constructed primitive. */
 function buildXAxis(
   series: readonly CartesianSeries[],
-  xType: FieldType,
+  spec: ChartSpec,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
 ): { xAdapter: ScaleAdapter<XValue>; xAxis: Axis<XValue> } {
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, spec, plotWidth, axisOpts);
   return { xAdapter, xAxis: new Axis<XValue>(xAxisOpts) };
 }
 
