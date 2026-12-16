@@ -1,0 +1,38 @@
+---
+title: Tooltips
+description: Style hover tooltips with HTML and CSS.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import { TooltipDemo } from '../../../components/TooltipDemo';
+import renderer from '../../../examples/monthly-users-tooltip.ts?raw';
+import css from '../../../styles/monthly-users-tooltip.css?raw';
+
+Hover over a bar to see its month and active user count. Move along the December bar to see the tooltip follow the pointer and flip at the edge of the chart.
+
+<TooltipDemo client:only="react" />
+
+All six chart types accept a `renderTooltip` callback. Pass it in the third argument to `render()`, or in the options for a chart constructor such as `new BarChart({ container, spec, renderTooltip })`. This keeps the spec serializable.
+
+```ts
+await render(spec, container, { renderTooltip: monthlyUsersTooltip });
+```
+
+The callback receives the hovered data row. Return an element and use `textContent` for labels from external data, as the demo does for the month.
+
+<Code code={renderer.trim()} lang="ts" />
+
+Style the returned element with a class in your stylesheet.
+
+<Code code={css.trim()} lang="css" />
+
+You can also return a trusted HTML string. Here the only interpolated value is a formatted number.
+
+```ts
+await render(spec, container, {
+  renderTooltip: (row) =>
+    `<strong class="monthly-users-tooltip">${Number(row.monthly_active_users).toLocaleString()} active users</strong>`,
+});
+```
+
+Moving within a mark repositions the same content. Leaving the mark, calling `chart.update()`, or resizing the chart dismisses the tooltip. Omit the callback for the default text tooltip, or set `spec.options.showTooltip` to `false` to disable both the overlay and the callback.

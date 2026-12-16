@@ -1,9 +1,17 @@
 import { Application } from 'pixi.js';
 
+import type { TooltipRenderer } from './Tooltip.js';
+
+/** Application callbacks passed alongside a serializable chart spec. */
+export interface RenderOptions {
+  /** Custom hover content. Strings are trusted HTML. */
+  renderTooltip?: TooltipRenderer;
+}
+
 /**
  * Constructor options shared by every chart type.
  */
-export interface ChartOptions {
+export interface ChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Initial width in CSS pixels. Defaults to the container's `clientWidth`. */
@@ -118,6 +126,7 @@ export type ChartEventHandler = (event: ChartClickEvent) => void;
  */
 export abstract class Chart {
   protected app: Application | null = null;
+  protected readonly renderTooltip: TooltipRenderer | undefined;
   protected readonly container: HTMLElement;
 
   private readonly initialWidth: number | undefined;
@@ -147,6 +156,7 @@ export abstract class Chart {
 
   constructor(opts: ChartOptions) {
     this.container = opts.container;
+    this.renderTooltip = opts.renderTooltip;
     this.initialWidth = opts.width;
     this.initialHeight = opts.height;
   }

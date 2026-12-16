@@ -4,7 +4,7 @@ import { scaleBand } from 'd3-scale';
 import { BufferImageSource, Container, Graphics, Sprite, Texture } from 'pixi.js';
 
 import { Axis } from '../core/Axis.js';
-import { Chart, type UpdateOptions } from '../core/Chart.js';
+import { Chart, type RenderOptions, type UpdateOptions } from '../core/Chart.js';
 import { getSequentialColor, type SequentialSchemeName } from '../core/ColorScheme.js';
 import {
   InteractionLayer,
@@ -55,7 +55,7 @@ export interface HeatmapCell {
   datum: Record<string, unknown>;
 }
 
-export interface HeatmapChartOptions {
+export interface HeatmapChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Parsed and validated spec. */
@@ -202,7 +202,6 @@ export class HeatmapChart extends Chart {
    */
   private hoverBorder: Graphics | null = null;
   private hoverAnimationCancel: (() => void) | null = null;
-  private lastTooltipContent: string | null = null;
 
   /** Cached cell records keyed `(xCategory, yCategory) → cell` for hit-test. */
   private cellMap = new Map<string, Map<string, HeatmapCell>>();
@@ -217,7 +216,7 @@ export class HeatmapChart extends Chart {
 
   constructor(opts: HeatmapChartOptions) {
     super({
-      container: opts.container,
+      ...opts,
       width: resolveWidth(opts.spec, opts.container),
       height: resolveHeight(opts.spec, opts.container),
     });
@@ -281,7 +280,6 @@ export class HeatmapChart extends Chart {
 
   protected override onBeforeUpdate(): void {
     this.tooltip?.hide();
-    this.lastTooltipContent = null;
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
       this.hoverAnimationCancel = null;
@@ -319,7 +317,7 @@ export class HeatmapChart extends Chart {
       this.plotContainer.addChild(this.hoverBorder);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container });
+      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
     }
   }
 
@@ -649,21 +647,12 @@ export class HeatmapChart extends Chart {
       if (event.isNewDatum) {
         this.applyHoverDecoration(event.datum);
       }
-      if (this.tooltip !== null) {
-        if (event.isNewDatum || this.lastTooltipContent === null) {
-          this.lastTooltipContent = this.formatTooltip(event.datum);
-        }
-        const rect = this.container.getBoundingClientRect();
-        this.tooltip.show({
-          x: event.globalPosition.x - rect.left,
-          y: event.globalPosition.y - rect.top,
-          content: this.lastTooltipContent,
-        });
-      }
+      this.tooltip?.show(event.globalPosition, event.datum.datum, () =>
+        this.formatTooltip(event.datum),
+      );
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-      this.lastTooltipContent = null;
     } else {
       // Narrowed to ClickEvent — hover/leave handled above.
       const datum = event.datum.datum;

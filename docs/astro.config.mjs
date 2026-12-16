@@ -58,7 +58,10 @@ export default defineConfig({
         },
         {
           label: 'Interactions',
-          items: [{ label: 'Click', link: '/interactions/click/' }],
+          items: [
+            { label: 'Click', link: '/interactions/click/' },
+            { label: 'Tooltips', link: '/interactions/tooltips/' },
+          ],
         },
         { label: 'Performance', link: '/performance/' },
         typeDocSidebarGroup,

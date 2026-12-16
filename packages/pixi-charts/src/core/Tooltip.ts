@@ -1,3 +1,11 @@
+import type { Point } from './InteractionLayer.js';
+
+/**
+ * Renders the hovered data row as trusted HTML or a styled element.
+ * Use an element's `textContent` for labels from external data.
+ */
+export type TooltipRenderer = (row: Record<string, unknown>) => string | HTMLElement;
+
 /**
  * Constructor options for {@link Tooltip}.
  */
@@ -8,22 +16,6 @@ export interface TooltipOptions {
    * isolation, and is cleaned up when the host is removed.
    */
   container: HTMLElement;
-}
-
-/**
- * Options for {@link Tooltip.show}.
- */
-export interface TooltipShowOptions {
-  /** X coordinate in CSS pixels, relative to the container. */
-  x: number;
-  /** Y coordinate in CSS pixels, relative to the container. */
-  y: number;
-  /**
-   * Content to render. Strings are written via `textContent` (XSS-safe).
-   * `HTMLElement` values are appended as-is — the caller is responsible for
-   * sanitising any user-supplied HTML before passing it in.
-   */
-  content: string | HTMLElement;
 }
 
 /** Pixel offset between the cursor and the tooltip's near edge. */
@@ -46,9 +38,13 @@ const CURSOR_OFFSET_PX = 8;
 export class Tooltip {
   private readonly container: HTMLElement;
   private el: HTMLDivElement | null;
+  private lastRow: Record<string, unknown> | null = null;
   private _destroyed = false;
 
-  constructor(opts: TooltipOptions) {
+  constructor(
+    opts: TooltipOptions,
+    private readonly renderTooltip?: TooltipRenderer,
+  ) {
     this.container = opts.container;
 
     // The tooltip element uses `position: absolute`, which resolves against
@@ -69,16 +65,21 @@ export class Tooltip {
     const s = el.style;
     s.position = 'absolute';
     s.pointerEvents = 'none';
-    s.background = '#ffffff';
-    s.border = '1px solid #dddddd';
-    s.borderRadius = '4px';
-    s.padding = '6px 8px';
-    s.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.1)';
-    s.maxWidth = '300px';
-    s.fontFamily = 'inherit';
-    s.fontSize = '12px';
-    s.lineHeight = '1.4';
-    s.color = '#222222';
+    if (renderTooltip) {
+      s.width = 'max-content';
+      s.margin = '0';
+    } else {
+      s.background = '#ffffff';
+      s.border = '1px solid #dddddd';
+      s.borderRadius = '4px';
+      s.padding = '6px 8px';
+      s.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.1)';
+      s.maxWidth = '300px';
+      s.fontFamily = 'inherit';
+      s.fontSize = '12px';
+      s.lineHeight = '1.4';
+      s.color = '#222222';
+    }
     s.display = 'none';
     s.boxSizing = 'border-box';
     s.zIndex = '10';
@@ -95,7 +96,7 @@ export class Tooltip {
   }
 
   /**
-   * Render the tooltip at `(x, y)` (container-relative) with the given
+   * Render the tooltip at the viewport-relative pointer position with the given
    * content, then make it visible.
    *
    * Performs edge avoidance against the container's bounding rect:
@@ -111,53 +112,50 @@ export class Tooltip {
    *    - the tooltip is larger than the container in some dimension
    *      (clamps to `0` rather than escaping past the near edge).
    *
-   * Cursor-follow callers (every chart's hover handler) re-invoke `show()`
-   * on every pointermove with the same content when the datum hasn't
-   * changed; that's intentional — collision must run each move, only the
-   * tooltip's content is deduped at the call site via `event.isNewDatum`.
+   * Reposition on every move, rebuilding content only when the row changes.
    *
    * @throws If called after {@link destroy}. Silent no-ops mask bugs.
    */
-  show(opts: TooltipShowOptions): void {
+  show(position: Point, row: Record<string, unknown>, defaultText: () => string): void {
     if (this._destroyed || this.el === null) {
       throw new Error('Tooltip: cannot show() after destroy()');
     }
 
     const el = this.el;
 
-    if (typeof opts.content === 'string') {
-      // textContent is XSS-safe — innerHTML would render arbitrary markup.
-      el.textContent = opts.content;
-    } else {
-      // Remove previous children before appending the new element so repeated
-      // show() calls don't accumulate stale DOM.
-      while (el.firstChild !== null) {
-        el.removeChild(el.firstChild);
+    if (row !== this.lastRow) {
+      if (this.renderTooltip) {
+        const content = this.renderTooltip(row);
+        if (typeof content === 'string') el.innerHTML = content;
+        else el.replaceChildren(content);
+      } else {
+        el.textContent = defaultText();
       }
-      el.appendChild(opts.content);
+      this.lastRow = row;
+      // Make visible before measuring.
+      el.style.display = 'block';
     }
 
-    // Make visible BEFORE measuring — display:none gives 0×0.
-    el.style.display = 'block';
-
     const containerRect = this.container.getBoundingClientRect();
+    const x = position.x - containerRect.left;
+    const y = position.y - containerRect.top;
     const tooltipW = el.offsetWidth;
     const tooltipH = el.offsetHeight;
 
-    let left = opts.x + CURSOR_OFFSET_PX;
-    let top = opts.y + CURSOR_OFFSET_PX;
+    let left = x + CURSOR_OFFSET_PX;
+    let top = y + CURSOR_OFFSET_PX;
 
     // Flip horizontally if the preferred (right-of-cursor) placement would
     // overflow the right edge. Same vertically for the bottom edge.
     if (left + tooltipW > containerRect.width) {
-      left = opts.x - tooltipW - CURSOR_OFFSET_PX;
+      left = x - tooltipW - CURSOR_OFFSET_PX;
     }
     if (top + tooltipH > containerRect.height) {
-      top = opts.y - tooltipH - CURSOR_OFFSET_PX;
+      top = y - tooltipH - CURSOR_OFFSET_PX;
     }
 
     // Clamp into the container. Handles:
-    // (1) Initial top/left overflow — `opts.x`/`opts.y` near 0 with no flip
+    // (1) Initial top/left overflow — `x`/`y` near 0 with no flip
     //     ever triggered (cursor in the top-left corner).
     // (2) Flipped position still overflows the opposite edge — cursor near
     //     left/top with a tooltip wider/taller than the cursor's offset.
@@ -182,6 +180,7 @@ export class Tooltip {
    */
   hide(): void {
     if (this._destroyed || this.el === null) return;
+    this.lastRow = null;
     this.el.style.display = 'none';
   }
 
@@ -192,6 +191,7 @@ export class Tooltip {
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
+    this.lastRow = null;
 
     if (this.el !== null) {
       this.el.parentNode?.removeChild(this.el);

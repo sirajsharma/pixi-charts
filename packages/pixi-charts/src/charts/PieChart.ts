@@ -1,7 +1,7 @@
 import { format as d3format } from 'd3-format';
 import { Container, Graphics } from 'pixi.js';
 
-import { Chart, type UpdateOptions } from '../core/Chart.js';
+import { Chart, type RenderOptions, type UpdateOptions } from '../core/Chart.js';
 import { getCategoricalColor, type CategoricalSchemeName } from '../core/ColorScheme.js';
 import {
   InteractionLayer,
@@ -67,7 +67,7 @@ interface SliceLegendItem {
   color: number;
 }
 
-export interface PieChartOptions {
+export interface PieChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Parsed and validated spec. */
@@ -167,7 +167,6 @@ export class PieChart extends Chart {
   private tooltip: Tooltip | null = null;
   private interactionLayer: InteractionLayer<PieSlice> | null = null;
   private legend: Legend | null = null;
-  private lastTooltipContent: string | null = null;
 
   /**
    * Hover decoration — a Graphics overlay above the main pie graphics that
@@ -184,7 +183,7 @@ export class PieChart extends Chart {
   constructor(opts: PieChartOptions) {
     const c = opts.container;
     super({
-      container: c,
+      ...opts,
       width: opts.spec.options?.width ?? (c.clientWidth > 0 ? c.clientWidth : DEFAULT_WIDTH),
       height: opts.spec.options?.height ?? (c.clientHeight > 0 ? c.clientHeight : DEFAULT_HEIGHT),
     });
@@ -235,7 +234,6 @@ export class PieChart extends Chart {
 
   protected override onBeforeUpdate(): void {
     this.tooltip?.hide();
-    this.lastTooltipContent = null;
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
       this.hoverAnimationCancel = null;
@@ -263,7 +261,7 @@ export class PieChart extends Chart {
       this.plotContainer.addChild(this.hoverBorder);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container });
+      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
     }
   }
 
@@ -624,23 +622,12 @@ export class PieChart extends Chart {
       if (event.isNewDatum) {
         this.applyHoverDecoration(event.datum);
       }
-      if (this.tooltip !== null) {
-        if (event.isNewDatum || this.lastTooltipContent === null) {
-          this.lastTooltipContent = this.formatTooltip(event.datum);
-        }
-        const rect = this.container.getBoundingClientRect();
-        const localX = event.globalPosition.x - rect.left;
-        const localY = event.globalPosition.y - rect.top;
-        this.tooltip.show({
-          x: localX,
-          y: localY,
-          content: this.lastTooltipContent,
-        });
-      }
+      this.tooltip?.show(event.globalPosition, event.datum.datum, () =>
+        this.formatTooltip(event.datum),
+      );
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-      this.lastTooltipContent = null;
     } else {
       // Narrowed to ClickEvent — hover/leave handled above.
       const datum = event.datum.datum;

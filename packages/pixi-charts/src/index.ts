@@ -21,11 +21,13 @@ export type {
   AnimationOptions,
   FieldType,
 } from './spec/ChartSpec.js';
+export type { TooltipRenderer } from './core/Tooltip.js';
 export type { Theme, ThemeColors } from './core/theme.js';
 
 // --- Imperative API (escape hatch for advanced consumers) ---
 export {
   Chart,
+  type RenderOptions,
   type UpdateOptions,
   type ChartClickEvent,
   type ChartEventHandler,

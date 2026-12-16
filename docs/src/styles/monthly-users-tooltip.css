@@ -1,0 +1,12 @@
+.monthly-users-tooltip {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #51d6bb;
+  border-radius: 0.5rem;
+  background: #103b3c;
+  color: #fff;
+  font:
+    0.875rem/1.4 system-ui,
+    sans-serif;
+}
