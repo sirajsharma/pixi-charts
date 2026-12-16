@@ -37,6 +37,8 @@ export interface EncodingField {
   field: string;
   /** How to interpret the column. See {@link FieldType}. */
   type: FieldType;
+  /** Optional tick label column for a categorical axis. The field still identifies each band. */
+  labelField?: string;
 }
 
 /**

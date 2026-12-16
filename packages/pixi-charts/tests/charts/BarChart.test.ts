@@ -624,6 +624,39 @@ describe('BarChart — click events', () => {
     for (const h of upHandlers!) h(event);
   }
 
+  it.each(['vertical', 'horizontal'] as const)(
+    'keeps duplicate display labels distinct on %s bars',
+    async (orientation) => {
+      const data = [
+        { id: 'sensor-a', room: 'Lobby', n: 3 },
+        { id: 'sensor-b', room: 'Lobby', n: 2 },
+      ];
+      const category = { field: 'id', type: 'categorical' as const, labelField: 'room' };
+      const value = { field: 'n', type: 'quantitative' as const };
+      const spec = makeSpec({
+        data,
+        encoding:
+          orientation === 'vertical' ? { x: category, y: value } : { x: value, y: category },
+        options: { orientation },
+      });
+      const chart = new BarChart({ container: makeContainer(), spec });
+      await chart.init();
+      expect(MockText.instances.filter((t) => !t.destroyed && t.text === 'Lobby')).toHaveLength(2);
+      const rects = barsGfx().rectCalls;
+      const click = vi.fn();
+      chart.on('click', click);
+      rects.forEach((r, i) => {
+        fireDownUp(0, r.x + r.w / 2, r.y + r.h / 2);
+        expect(click.mock.lastCall?.[0].datum).toBe(data[i]);
+        expect(click.mock.lastCall?.[0].index).toBe(i);
+      });
+      chart.update([data[0]!, { ...data[1], room: 'Annex' }]);
+      expect(barsGfx().rectCalls).toEqual(rects);
+      expect(MockText.instances.some((t) => !t.destroyed && t.text === 'Annex')).toBe(true);
+      chart.destroy();
+    },
+  );
+
   it('fires the registered click handler with the BarRecord datum, index, and position', async () => {
     const container = makeContainer();
     const chart = new BarChart({ container, spec: makeSpec() });

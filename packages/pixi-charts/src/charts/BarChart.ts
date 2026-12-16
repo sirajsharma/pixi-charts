@@ -17,6 +17,7 @@ import { bandAdapter, linearAdapter, type ScaleAdapter } from '../core/ScaleAdap
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
+import { categoryLabels, fitBandLabel } from './_shared/categoryLabels.js';
 import { measureBandAxisMargin } from '../core/text.js';
 import type { ResolvedThemeColors } from '../core/theme.js';
 import type { ChartSpec } from '../spec/ChartSpec.js';
@@ -336,7 +337,10 @@ export class BarChart extends Chart {
     // Pre-measure the band-axis labels so the relevant margin grows to fit
     // long category names (capped at the cross-axis cap inside
     // measureBandAxisMargin).
-    const categories = this.extractCategories();
+    const encoding =
+      this.orientation === 'horizontal' ? this.spec.encoding.y : this.spec.encoding.x;
+    const label = categoryLabels(this.spec, encoding);
+    const categories = this.extractCategories().map(label);
     const labelStyle = { fontFamily: 'sans-serif', fontSize: 11 };
     const bandMargin =
       this.orientation === 'horizontal'
@@ -363,7 +367,7 @@ export class BarChart extends Chart {
       return;
     }
 
-    const setup = this.buildSetup(plotWidth, plotHeight, themeColors, bandMargin.truncated);
+    const setup = this.buildSetup(plotWidth, plotHeight, themeColors, label, bandMargin.truncated);
 
     // Capture previous values BEFORE replacing records so we can animate
     // from the old state into the new. Only valid when categories are
@@ -510,6 +514,7 @@ export class BarChart extends Chart {
     plotWidth: number,
     plotHeight: number,
     themeColors: ResolvedThemeColors,
+    label: (key: string) => string,
     truncatedCategoryLabels: Map<string, string> | null,
   ): BarSetup {
     const enc = this.spec.encoding;
@@ -593,10 +598,13 @@ export class BarChart extends Chart {
     // Pre-truncated band-axis tick formatter. When measurement decided some
     // category labels exceed the margin cap, render their ellipsized form
     // instead of the original so the on-screen text matches reserved space.
-    const bandTickFormat =
-      truncatedCategoryLabels === null
-        ? undefined
-        : (v: string): string => truncatedCategoryLabels.get(v) ?? v;
+    const bandTickFormat = (key: string): string => {
+      const text = label(key);
+      if (this.orientation === 'vertical' && enc.x?.labelField !== undefined) {
+        return fitBandLabel(text, bandScale.bandwidth());
+      }
+      return truncatedCategoryLabels?.get(text) ?? text;
+    };
 
     const chromeColors = {
       labelColor: themeColors.label,
@@ -627,7 +635,7 @@ export class BarChart extends Chart {
         length: plotHeight,
         showChrome,
         ...chromeColors,
-        ...(bandTickFormat !== undefined ? { tickFormat: bandTickFormat } : {}),
+        tickFormat: bandTickFormat,
         ...(yTitle !== undefined && yTitle !== '' ? { title: yTitle } : {}),
       };
     } else {
@@ -642,7 +650,7 @@ export class BarChart extends Chart {
         length: plotWidth,
         showChrome,
         ...chromeColors,
-        ...(bandTickFormat !== undefined ? { tickFormat: bandTickFormat } : {}),
+        tickFormat: bandTickFormat,
         ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
       };
       yAxisOpts = {

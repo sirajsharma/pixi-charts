@@ -712,3 +712,24 @@ describe('AreaChart — click events', () => {
     chart.destroy();
   });
 });
+
+it('resolves the first non-null categorical label and falls back to the band key', async () => {
+  const spec = makeSpec({
+    data: [
+      { x: 'A', label: null, y: 1, rowLabel: 'First row' },
+      { x: 'A', label: 'Lobby', y: 2 },
+      { x: 'A', label: 'Ignored', y: 3 },
+      { x: 'Fallback', y: 4 },
+    ],
+    encoding: {
+      x: { field: 'x', type: 'categorical', labelField: 'label' },
+      y: { field: 'y', type: 'quantitative' },
+    },
+  });
+  const chart = new AreaChart({ container: makeContainer(), spec });
+  await chart.init();
+  const labels = MockText.instances.filter((t) => !t.destroyed).map((t) => t.text);
+  expect(labels).toEqual(expect.arrayContaining(['Lobby', 'Fallback']));
+  expect(labels).not.toContain('Ignored');
+  chart.destroy();
+});

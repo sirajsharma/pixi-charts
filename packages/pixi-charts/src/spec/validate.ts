@@ -33,6 +33,7 @@ const themeColorsSchema = z
 const encodingFieldSchema = z.object({
   field: z.string(),
   type: fieldTypeSchema,
+  labelField: z.string().optional(),
 });
 
 const colorEncodingSchema = z.object({
