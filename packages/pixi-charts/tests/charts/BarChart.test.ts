@@ -180,7 +180,7 @@ vi.mock('pixi.js', () => {
 
 import { Application, Graphics, Sprite, Text } from 'pixi.js';
 
-import { render } from '../../src/spec/render.js';
+import { render as renderChart } from '../../src/spec/render.js';
 import { validateChartSpec } from '../../src/spec/validate.js';
 import { BarChart, buildBarHitTester, type BarRecord } from '../../src/charts/BarChart.js';
 import { bandAdapter, linearAdapter } from '../../src/core/ScaleAdapter.js';
@@ -596,7 +596,7 @@ describe('BarChart — tooltip & interaction', () => {
     const formatTooltip = vi.fn(
       (datum: Record<string, unknown>) => `<b>${String(datum.reading)}</b>`,
     );
-    const chart = await render(makeSpec({ data: [row] }), container, { formatTooltip });
+    const chart = await renderChart(makeSpec({ data: [row] }), container, { formatTooltip });
     const hover = vi.fn();
     const click = vi.fn();
     chart.on('hover', hover);
