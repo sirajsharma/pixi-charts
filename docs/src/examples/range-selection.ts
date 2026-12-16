@@ -8,7 +8,7 @@ export const rangeSelectionSpec: ChartSpec = {
     { time: '2024-03-12T00:00:00Z', count: 19 },
   ],
   encoding: {
-    x: { field: 'time', type: 'temporal' },
+    x: { field: 'time', type: 'temporal', utc: true },
     y: { field: 'count', type: 'quantitative' },
   },
   options: {

@@ -181,6 +181,7 @@ vi.mock('pixi.js', () => {
 import { Application, Graphics, Sprite, Text } from 'pixi.js';
 
 import { render } from '../../src/spec/render.js';
+import { validateChartSpec } from '../../src/spec/validate.js';
 import { BarChart, buildBarHitTester, type BarRecord } from '../../src/charts/BarChart.js';
 import { bandAdapter, linearAdapter } from '../../src/core/ScaleAdapter.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
@@ -1203,5 +1204,87 @@ describe('BarChart — long band-axis labels (horizontal)', () => {
     expect(rendered.some((t) => t.endsWith('…'))).toBe(false);
 
     chart.destroy();
+  });
+});
+
+describe('horizontal range bars', () => {
+  const encoding = {
+    x: { field: 'start', type: 'quantitative' as const },
+    x2: { field: 'end' },
+    y: { field: 'name', type: 'categorical' as const },
+  };
+
+  it('omits incomplete intervals and draws, picks and updates both ends of each complete interval', async () => {
+    const data = [
+      { name: 'missing start', end: 500 },
+      { name: 'A', start: -4, end: 2 },
+      { name: 'B', start: 7, end: 11 },
+      { name: 'C', start: 5, end: 5 },
+      { name: 'reverse', start: 8, end: 3 },
+      { name: 'missing end', start: -1000 },
+      { name: 'invalid', start: 10, end: 'n/a' },
+    ];
+    const spec = validateChartSpec(
+      makeSpec({ data, encoding, options: { orientation: 'horizontal' } }),
+    );
+    const container = makeContainer();
+    const chart = new BarChart({ spec, container });
+    await chart.init();
+    const scale = scaleLinear().domain([-4, 11]).nice().range([0, PLOT_W]);
+    const rects = barsGfx().rectCalls;
+    expect(rects).toHaveLength(4);
+    const click = vi.fn();
+    chart.on('click', click);
+    rects.forEach((r, i) => {
+      const row = data[i + 1]!;
+      const lo = Math.min(Number(row.start), Number(row.end));
+      const hi = Math.max(Number(row.start), Number(row.end));
+      expect(r.x).toBeCloseTo(scale(lo) - (lo === hi ? 1 : 0));
+      expect(r.w).toBeCloseTo(lo === hi ? 2 : scale(hi) - scale(lo));
+      const e = makePointerEvent({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+      fireOnInteractionSprite('pointermove', e);
+      fireOnInteractionSprite('pointerdown', e);
+      fireOnInteractionSprite('pointerup', e);
+      expect(click.mock.lastCall?.[0].datum).toBe(spec.data[i + 1]);
+      expect(click.mock.lastCall?.[0].index).toBe(i + 1);
+      if (row.name === 'reverse') expect(container.textContent).toContain('start: 8 • end: 3');
+    });
+    const equal = rects[2]!;
+    const outside = makePointerEvent({ x: equal.x - 0.1, y: equal.y + equal.h / 2 });
+    fireOnInteractionSprite('pointerdown', outside);
+    fireOnInteractionSprite('pointerup', outside);
+    expect(click).toHaveBeenCalledTimes(4);
+    // Keep the other bars to anchor the new domain at the same endpoints.
+    chart.update(data.map((row) => (row.name === 'reverse' ? { ...row, start: 1, end: 4 } : row)));
+    expect(rects[3]!.x).toBeCloseTo(scale(3));
+    expect(barsGfx().rectCalls[3]!.x).toBeCloseTo(scale(1));
+    expect(barsGfx().rectCalls[3]!.w).toBeCloseTo(scale(4) - scale(1));
+    chart.destroy();
+  });
+
+  it('uses both endpoints for an all-positive domain and includes the full equal mark at the edge', async () => {
+    const chart = new BarChart({
+      spec: makeSpec({
+        encoding,
+        options: { orientation: 'horizontal' },
+        data: [
+          { name: 'A', start: 3, end: 5 },
+          { name: 'B', start: 5, end: 5 },
+        ],
+      }),
+      container: makeContainer(),
+    });
+    await chart.init();
+    const [a, b] = barsGfx().rectCalls;
+    expect(a!.x).toBe(0);
+    expect(a!.w).toBe(PLOT_W);
+    expect(b!.x).toBe(PLOT_W - 2);
+    expect(b!.w).toBe(2);
+    chart.destroy();
+  });
+
+  it('rejects x2 on other chart types and orientations', () => {
+    expect(() => validateChartSpec(makeSpec({ encoding }))).toThrow(/x2.*horizontal/);
+    expect(() => validateChartSpec(makeSpec({ type: 'line', encoding }))).toThrow(/x2.*horizontal/);
   });
 });

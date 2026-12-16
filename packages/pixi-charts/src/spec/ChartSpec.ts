@@ -93,6 +93,8 @@ export interface ColorEncoding {
 export interface ChartEncoding {
   /** Positional x-axis encoding. */
   x?: EncodingField;
+  /** Quantitative end of a horizontal range bar. Its start is given by x. */
+  x2?: { field: string };
   /** Positional y-axis encoding. */
   y?: EncodingField;
   /** Color channel (categorical series split). */
