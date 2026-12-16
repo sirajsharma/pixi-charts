@@ -186,6 +186,7 @@ import { bandAdapter, linearAdapter } from '../../src/core/ScaleAdapter.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
 
 type MockGfx = {
+  circleCalls: { x: number; y: number; r: number }[];
   clearCalls: number;
   moveToCalls: { x: number; y: number }[];
   lineToCalls: { x: number; y: number }[];
@@ -976,4 +977,21 @@ describe('LineChart — axis-rendering options', () => {
     expect(match).toHaveLength(1);
     chart.destroy();
   });
+});
+
+it('opens and closes gaps on update, drawing each run and isolated point', async () => {
+  const data = [null, 0, 5, null, 3, null, null].map((y, x) => ({ x, y }));
+  const chart = new LineChart({ container: makeContainer(), spec: makeSpec({ data }) });
+  await chart.init();
+  const current = () =>
+    MockGraphics.gInstances.find((g) => !g.destroyed && g.strokeCalls.some((s) => s.width === 2))!;
+  expect(current().lineToCalls).toHaveLength(1);
+  expect(current().circleCalls.map((p) => p.x)).toEqual([480]);
+  chart.update(data.map((row) => ({ ...row, y: row.y ?? 2 })));
+  expect(current().circleCalls).toHaveLength(0);
+  expect(current().lineToCalls).toHaveLength(6);
+  chart.update(data);
+  expect(current().lineToCalls).toHaveLength(1);
+  expect(current().circleCalls).toHaveLength(1);
+  chart.destroy();
 });

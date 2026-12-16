@@ -28,7 +28,7 @@ import {
   resolveMargin,
   resolveWidth,
   type CartesianHit,
-  type CartesianSeries,
+  type DrawableCartesianSeries,
   type XValue,
 } from './_shared/cartesian.js';
 
@@ -101,7 +101,7 @@ export interface LineChartOptions extends RenderOptions {
 export class LineChart extends Chart {
   private spec: ChartSpec;
 
-  private series: CartesianSeries[] = [];
+  private series: DrawableCartesianSeries[] = [];
   private plotContainer: Container | null = null;
   /**
    * Back-most layer inside {@link plotContainer}. Holds each axis's
@@ -287,7 +287,7 @@ export class LineChart extends Chart {
       plotHeight,
       resolveAxisOptions(this.spec),
     );
-    this.series = prep.series;
+    this.series = series;
     this.xAdapter = prep.xAdapter;
     this.yAdapter = prep.yAdapter;
 
@@ -407,18 +407,25 @@ export class LineChart extends Chart {
 
       const renderUpTo = (progress: number): void => {
         graphics.clear();
-        const pts = series.points;
-        if (pts.length === 0) return;
-        const count = Math.max(2, Math.floor(pts.length * progress));
-        const first = pts[0];
-        if (first === undefined) return;
-        graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
-        for (let i = 1; i < Math.min(count, pts.length); i += 1) {
-          const p = pts[i];
-          if (p === undefined) continue;
-          graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
+        for (const pts of series.runs) {
+          const count = Math.max(2, Math.floor(pts.length * progress));
+          const first = pts[0];
+          if (first === undefined) continue;
+          if (pts.length === 1) {
+            graphics
+              .circle(xAdapter.scale(first.xRaw), yAdapter.scale(first.y), 3)
+              .fill(series.color);
+            continue;
+          }
+
+          graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
+          for (let i = 1; i < Math.min(count, pts.length); i += 1) {
+            const p = pts[i];
+            if (p === undefined) continue;
+            graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
+          }
+          graphics.stroke({ color: series.color, width: LINE_STROKE_WIDTH, alpha: 1 });
         }
-        graphics.stroke({ color: series.color, width: LINE_STROKE_WIDTH, alpha: 1 });
       };
 
       if (!animate || this.app === null) {

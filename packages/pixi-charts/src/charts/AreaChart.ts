@@ -28,7 +28,7 @@ import {
   resolveMargin,
   resolveWidth,
   type CartesianHit,
-  type CartesianSeries,
+  type DrawableCartesianSeries,
   type XValue,
 } from './_shared/cartesian.js';
 
@@ -86,7 +86,7 @@ export interface AreaChartOptions extends RenderOptions {
 export class AreaChart extends Chart {
   private spec: ChartSpec;
 
-  private series: CartesianSeries[] = [];
+  private series: DrawableCartesianSeries[] = [];
   private plotContainer: Container | null = null;
   /**
    * Back-most layer inside {@link plotContainer}. Holds each axis's
@@ -271,7 +271,7 @@ export class AreaChart extends Chart {
       plotHeight,
       resolveAxisOptions(this.spec),
     );
-    this.series = prep.series;
+    this.series = series;
     this.xAdapter = prep.xAdapter;
     this.yAdapter = prep.yAdapter;
 
@@ -395,34 +395,40 @@ export class AreaChart extends Chart {
 
       const renderUpTo = (progress: number): void => {
         graphics.clear();
-        const pts = series.points;
-        if (pts.length === 0) return;
-        const count = Math.min(pts.length, Math.max(2, Math.floor(pts.length * progress)));
-        const first = pts[0];
-        const last = pts[count - 1];
-        if (first === undefined || last === undefined) return;
+        for (const pts of series.runs) {
+          const count = Math.min(pts.length, Math.max(2, Math.floor(pts.length * progress)));
+          const first = pts[0];
+          const last = pts[count - 1];
+          if (first === undefined || last === undefined) continue;
+          if (pts.length === 1) {
+            graphics
+              .circle(xAdapter.scale(first.xRaw), yAdapter.scale(first.y), 3)
+              .fill(series.color);
+            continue;
+          }
 
-        // Filled polygon: top edge, down to the baseline at the last x,
-        // back along the baseline to the first x, closed.
-        graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
-        for (let i = 1; i < count; i += 1) {
-          const p = pts[i];
-          if (p === undefined) continue;
-          graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
-        }
-        graphics.lineTo(xAdapter.scale(last.xRaw), baselineY);
-        graphics.lineTo(xAdapter.scale(first.xRaw), baselineY);
-        graphics.closePath();
-        graphics.fill({ color: series.color, alpha: AREA_FILL_ALPHA });
+          // Filled polygon: top edge, down to the baseline at the last x,
+          // back along the baseline to the first x, closed.
+          graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
+          for (let i = 1; i < count; i += 1) {
+            const p = pts[i];
+            if (p === undefined) continue;
+            graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
+          }
+          graphics.lineTo(xAdapter.scale(last.xRaw), baselineY);
+          graphics.lineTo(xAdapter.scale(first.xRaw), baselineY);
+          graphics.closePath();
+          graphics.fill({ color: series.color, alpha: AREA_FILL_ALPHA });
 
-        // Stroked top edge on top of the fill — reads better than fill alone.
-        graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
-        for (let i = 1; i < count; i += 1) {
-          const p = pts[i];
-          if (p === undefined) continue;
-          graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
+          // Stroked top edge on top of the fill — reads better than fill alone.
+          graphics.moveTo(xAdapter.scale(first.xRaw), yAdapter.scale(first.y));
+          for (let i = 1; i < count; i += 1) {
+            const p = pts[i];
+            if (p === undefined) continue;
+            graphics.lineTo(xAdapter.scale(p.xRaw), yAdapter.scale(p.y));
+          }
+          graphics.stroke({ color: series.color, width: AREA_STROKE_WIDTH, alpha: 1 });
         }
-        graphics.stroke({ color: series.color, width: AREA_STROKE_WIDTH, alpha: 1 });
       };
 
       if (!animate || this.app === null) {

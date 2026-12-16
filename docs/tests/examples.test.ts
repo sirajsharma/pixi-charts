@@ -247,6 +247,7 @@ import { heatmapDenseSpec } from '../src/examples/heatmap-dense';
 import { heatmapSparseSpec } from '../src/examples/heatmap-sparse';
 import { makeHeroSpec } from '../src/examples/hero-spec';
 import { lineMultiSpec } from '../src/examples/line-multi';
+import { lineGapsSpec } from '../src/examples/line-gaps';
 import { lineSingleSpec } from '../src/examples/line-single';
 import { pieSpec } from '../src/examples/pie';
 import { scatterCategoricalSpec } from '../src/examples/scatter-categorical';
@@ -281,6 +282,7 @@ function makeContainer(width = 800, height = 600): HTMLElement {
 const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['gettingStartedSpec', gettingStartedSpec],
   ['gettingStartedBarSpec', gettingStartedBarSpec],
+  ['lineGapsSpec', lineGapsSpec],
   ['lineSingleSpec', lineSingleSpec],
   ['lineMultiSpec', lineMultiSpec],
   ['areaSingleSpec', areaSingleSpec],
