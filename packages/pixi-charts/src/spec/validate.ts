@@ -43,6 +43,7 @@ const colorEncodingSchema = z.object({
 
 const chartEncodingSchema = z.object({
   x: encodingFieldSchema.optional(),
+  x2: z.object({ field: z.string() }).optional(),
   y: encodingFieldSchema.optional(),
   color: colorEncodingSchema.optional(),
   size: z.object({ field: z.string() }).optional(),
@@ -669,6 +670,10 @@ export function validateChartSpec(input: unknown): ChartSpec {
     }
   }
 
+  const rangeBar = spec.encoding.x2 !== undefined;
+  if (rangeBar && (spec.type !== 'bar' || spec.options?.orientation !== 'horizontal')) {
+    throw new ChartSpecValidationError('encoding.x2 requires a horizontal bar chart.');
+  }
   if (spec.type === 'line') requireXAndY(spec, 'line');
   if (spec.type === 'area') requireXAndY(spec, 'area');
   if (spec.type === 'bar') requireBarEncoding(spec);
@@ -683,14 +688,15 @@ export function validateChartSpec(input: unknown): ChartSpec {
   if (firstRow !== undefined) {
     const availableFields = Object.keys(firstRow);
     const referenced: string[] = [];
-    if (spec.encoding.x !== undefined) referenced.push(spec.encoding.x.field);
-    if (spec.encoding.y !== undefined) referenced.push(spec.encoding.y.field);
+    // Range rows may omit either endpoint or category. Only complete rows are drawn.
+    if (!rangeBar && spec.encoding.x !== undefined) referenced.push(spec.encoding.x.field);
+    if (!rangeBar && spec.encoding.y !== undefined) referenced.push(spec.encoding.y.field);
     if (spec.encoding.color !== undefined) referenced.push(spec.encoding.color.field);
     if (spec.encoding.size !== undefined) referenced.push(spec.encoding.size.field);
     if (spec.encoding.value !== undefined) referenced.push(spec.encoding.value.field);
 
     for (const field of referenced) {
-      if (!availableFields.includes(field)) {
+      if (!availableFields.includes(field) && !(rangeBar && spec.data.some((r) => field in r))) {
         throw new ChartSpecValidationError(
           `ChartSpec encoding references field "${field}", but data rows do not contain it. ` +
             `Available fields in the first row: ${availableFields.map((f) => `"${f}"`).join(', ')}. ` +

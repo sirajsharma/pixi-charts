@@ -238,6 +238,7 @@ import { render, validateChartSpec, type ChartSpec } from 'pixi-charts';
 
 import { areaMultiSpec } from '../src/examples/area-multi';
 import { areaSingleSpec } from '../src/examples/area-single';
+import { horizontalRangeSpec } from '../src/examples/horizontal-range-bars';
 import { barHorizontalSpec } from '../src/examples/bar-horizontal';
 import { barVerticalSpec } from '../src/examples/bar-vertical';
 import { donutSpec } from '../src/examples/donut';
@@ -286,6 +287,7 @@ const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['areaSingleSpec', areaSingleSpec],
   ['areaMultiSpec', areaMultiSpec],
   ['barVerticalSpec', barVerticalSpec],
+  ['horizontalRangeSpec', horizontalRangeSpec],
   ['barHorizontalSpec', barHorizontalSpec],
   ['scatterCategoricalSpec', scatterCategoricalSpec],
   ['scatterContinuousSpec', scatterContinuousSpec],

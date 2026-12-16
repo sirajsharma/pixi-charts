@@ -6,6 +6,7 @@ description: Compare discrete categories at a glance.
 import { LiveChart } from '../../../components/LiveChart';
 import { SpecBlock } from '../../../components/SpecBlock';
 import { barVerticalSpec } from '../../../examples/bar-vertical';
+import { horizontalRangeSpec } from '../../../examples/horizontal-range-bars';
 import { barHorizontalSpec } from '../../../examples/bar-horizontal';
 
 Bar charts are the workhorse for discrete categorical comparison — one quantitative value per category, read by length.
@@ -45,6 +46,14 @@ Use `options.orientation: 'horizontal'` when category labels are long enough to 
 The spec:
 
 <SpecBlock client:only="react" spec={barHorizontalSpec} dataPreview={3} />
+
+## Horizontal range bars
+
+Set `x` to the start and `x2` to the end of each interval. The axis spans the endpoints of complete intervals. Equal endpoints appear as a two-pixel mark. A reversed interval draws between its endpoints and the tooltip lists the start first.
+
+<LiveChart client:only="react" spec={horizontalRangeSpec} height={260} ariaLabel="Intervals for three samples, including a single-value interval" />
+
+<SpecBlock client:only="react" spec={horizontalRangeSpec} />
 
 ## Notes
 
