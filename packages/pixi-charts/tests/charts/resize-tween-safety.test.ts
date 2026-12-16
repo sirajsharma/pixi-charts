@@ -124,6 +124,7 @@ vi.mock('pixi.js', () => {
     }
   }
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas = document.createElement('canvas');
     stage = new MockContainer();

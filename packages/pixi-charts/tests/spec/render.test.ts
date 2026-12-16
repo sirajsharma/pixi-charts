@@ -54,6 +54,7 @@ vi.mock('pixi.js', () => {
     }
   }
   class MockApplication {
+    ['render'] = vi.fn();
     canvas = document.createElement('canvas');
     stage = new MockContainer();
     renderer = { resize: vi.fn(), width: 800, height: 600, resolution: 1 };

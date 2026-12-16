@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('pixi.js', () => {
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas: HTMLCanvasElement = document.createElement('canvas');
     renderer = { resize: vi.fn() };

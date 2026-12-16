@@ -10,8 +10,11 @@ import { MockResizeObserver } from '../setup.js';
  * `renderer.resize`, and `destroy` spies so the Chart's lifecycle can be
  * verified without GPU.
  */
+const { initialize } = vi.hoisted(() => ({ initialize: vi.fn<() => Promise<void>>() }));
+
 vi.mock('pixi.js', () => {
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
 
     canvas: HTMLCanvasElement = document.createElement('canvas');
@@ -20,7 +23,7 @@ vi.mock('pixi.js', () => {
     };
     init = vi.fn(async (_opts?: unknown): Promise<void> => {
       // Intentionally async to mirror PIXI v8's contract.
-      await Promise.resolve();
+      await initialize();
     });
     destroy = vi.fn();
 
@@ -110,6 +113,57 @@ describe('Chart — init()', () => {
     expect(chart.initialized).toBe(true);
   });
 
+  it('shares a single draw after scene construction with concurrent and late callers', async () => {
+    const chart = new TestChart({ container: makeContainer() });
+    const first = chart.init();
+    expect(chart.init()).toBe(first);
+    const app = MockApp.instances[0]!;
+    vi.mocked(app.render).mockImplementation(() => {
+      expect(chart.renderCalls).toBe(1);
+      expect(chart.initialized).toBe(false);
+    });
+    await first;
+    expect(chart.init()).toBe(first);
+    expect(app.render).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['init', 'draw'])('preserves the original %s error for all callers', async (phase) => {
+    const error = new Error(phase);
+    if (phase === 'init') initialize.mockRejectedValueOnce(error);
+    const chart = new TestChart({ container: makeContainer() });
+    const ready = chart.init();
+    const app = MockApp.instances[0]!;
+    if (phase === 'draw')
+      vi.mocked(app.render).mockImplementation(() => {
+        throw error;
+      });
+    await expect(ready).rejects.toBe(error);
+    await expect(chart.init()).rejects.toBe(error);
+    expect(chart.initialized).toBe(false);
+    expect(app.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts immediately and disposes a late renderer before attaching or drawing', async () => {
+    let finish!: () => void;
+    initialize.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const container = makeContainer();
+    const chart = new TestChart({ container });
+    const ready = chart.init();
+    chart.destroy();
+    await expect(ready).rejects.toHaveProperty('name', 'AbortError');
+    expect(chart.init()).toBe(ready);
+    const app = MockApp.instances[0]!;
+    expect(app.destroy).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(app.destroy).toHaveBeenCalledTimes(1));
+    expect(container.contains(app.canvas)).toBe(false);
+    expect(app.render).not.toHaveBeenCalled();
+  });
+
   it('uses container clientWidth/clientHeight when no explicit dimensions are given', async () => {
     const container = makeContainer(321, 123);
     const chart = new TestChart({ container });
@@ -167,7 +221,7 @@ describe('Chart — resize', () => {
     MockResizeObserver.instances[0]!.trigger([]);
     const app = MockApp.instances[0]!;
     expect(app.renderer.resize).not.toHaveBeenCalled();
-    expect(chart.renderCalls).toBe(0);
+    expect(chart.renderCalls).toBe(1);
   });
 });
 
@@ -259,7 +313,7 @@ describe('Chart — destroy()', () => {
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 });
     ro.trigger([]);
 
-    expect(chart.renderCalls).toBe(0);
+    expect(chart.renderCalls).toBe(1);
   });
 });
 

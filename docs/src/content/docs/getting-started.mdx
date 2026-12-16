@@ -3,6 +3,7 @@ title: Getting Started
 description: Install pixi-charts and render your first chart in under five minutes.
 ---
 
+import { FirstFrameDemo } from '../../components/FirstFrameDemo';
 import { LiveChart } from '../../components/LiveChart';
 import { gettingStartedSpec } from '../../examples/getting-started-spec';
 import { gettingStartedBarSpec } from '../../examples/getting-started-bar';
@@ -90,6 +91,14 @@ await render(spec, container);
 ```
 
 No manual resize wiring required.
+
+### Replace a chart after its first frame
+
+Both `await render(spec, container)` and `await chart.init()` resolve after Pixi draws the first frame. The demo renders into a hidden layer in a fixed-size panel. On success it reveals the new layer and destroys the old chart. On failure the old chart stays visible.
+
+The demo uses `animation: { enter: false }` so the first frame contains the final geometry. With enter animation enabled, the promise resolves at the initial frame of the animation.
+
+<FirstFrameDemo client:only="react" />
 
 ### Cleanup
 
