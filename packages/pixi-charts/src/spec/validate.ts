@@ -21,14 +21,17 @@ const easingSchema = z.enum(['linear', 'easeOut', 'easeInOut']);
 const orientationSchema = z.enum(['vertical', 'horizontal']);
 const themeSchema = z.enum(['light', 'dark']);
 
-const themeColorsSchema = z
-  .object({
-    axis: z.number().optional(),
-    label: z.number().optional(),
-    grid: z.number().optional(),
-    legendText: z.number().optional(),
-  })
-  .strict();
+// Keep accepting infinite numeric options as before. Chart-specific rules handle their ranges.
+const optionalNumber = z
+  .custom<number>((value) => typeof value === 'number' && !Number.isNaN(value), 'number')
+  .optional();
+
+const themeColorsSchema = z.strictObject({
+  axis: optionalNumber,
+  label: optionalNumber,
+  grid: optionalNumber,
+  legendText: optionalNumber,
+});
 
 const encodingFieldSchema = z.object({
   field: z.string(),
@@ -53,7 +56,7 @@ const chartEncodingSchema = z.object({
 });
 
 const animationEnterObjectSchema = z.object({
-  duration: z.number().optional(),
+  duration: optionalNumber,
   ease: easingSchema.optional(),
 });
 
@@ -62,38 +65,35 @@ const animationOptionsSchema = z.object({
 });
 
 const marginSchema = z.object({
-  top: z.number().optional(),
-  right: z.number().optional(),
-  bottom: z.number().optional(),
-  left: z.number().optional(),
+  top: optionalNumber,
+  right: optionalNumber,
+  bottom: optionalNumber,
+  left: optionalNumber,
 });
 
-const axisTitlesSchema = z
-  .object({
-    x: z.string().optional(),
-    y: z.string().optional(),
-  })
-  .strict();
+const axisTitlesSchema = z.strictObject({
+  x: z.string().optional(),
+  y: z.string().optional(),
+});
+
+// Only pie charts check these values for finiteness, in requirePieEncoding.
+const pieNumberOption = z.custom<number>((value) => typeof value === 'number', 'number').optional();
 
 const chartOptionsSchema = z.object({
   title: z.string().optional(),
   showLegend: z.boolean().optional(),
   showTooltip: z.boolean().optional(),
   xRangeSelection: z.boolean().optional(),
-  width: z.number().optional(),
-  height: z.number().optional(),
+  width: optionalNumber,
+  height: optionalNumber,
   margin: marginSchema.optional(),
   orientation: orientationSchema.optional(),
-  // Pie-only fields. Union with `z.nan()` because `z.number()` rejects NaN at
-  // the schema layer; we want NaN / Infinity / negatives to flow through to
-  // requirePieEncoding for teaching-style errors, AND to be silently ignored
-  // on non-pie specs that may set them speculatively.
-  innerRadius: z.union([z.number(), z.nan()]).optional(),
-  startAngle: z.union([z.number(), z.nan()]).optional(),
+  innerRadius: pieNumberOption,
+  startAngle: pieNumberOption,
   // Scatter-only fields, mirroring the orientation/innerRadius pattern:
   // shape-validated for every spec, silently ignored on non-scatter types.
-  pointRadius: z.number().optional(),
-  pointAlpha: z.number().optional(),
+  pointRadius: optionalNumber,
+  pointAlpha: optionalNumber,
   // Axis-rendering options. Inert on `pie` (no axes / no grid); shape is
   // validated for every spec but the per-type rules below do not consult
   // them. Empty title strings parse successfully; an over-long title (>100
@@ -124,7 +124,7 @@ export const chartSpecSchema: z.ZodType<ChartSpec> = z.object({
   data: z
     .array(
       z.custom<Record<string, unknown>>(
-        (row) => z.getParsedType(row) === 'object',
+        (row) => z.util.getParsedType(row) === 'object',
         'Expected a data row object',
       ),
     )
@@ -157,7 +157,7 @@ const examples: Record<string, string> = {
   'options.startAngle': "-Math.PI / 2   // radians; 12 o'clock",
 };
 
-function pathToDotted(path: readonly (string | number)[]): string {
+function pathToDotted(path: readonly PropertyKey[]): string {
   return path.map((p) => String(p)).join('.');
 }
 
@@ -183,12 +183,12 @@ function describeReceived(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function describeExpected(issue: z.ZodIssue): string {
+function describeExpected(issue: z.core.$ZodIssue): string {
   switch (issue.code) {
     case 'invalid_type':
       return issue.expected;
-    case 'invalid_enum_value':
-      return issue.options.map((o) => JSON.stringify(o)).join(', ');
+    case 'invalid_value':
+      return issue.values.map((value) => JSON.stringify(value)).join(', ');
     case 'invalid_union':
       return 'one of the allowed shapes (see ChartSpec types)';
     default:
@@ -196,7 +196,7 @@ function describeExpected(issue: z.ZodIssue): string {
   }
 }
 
-function formatIssue(issue: z.ZodIssue, input: unknown): string {
+function formatIssue(issue: z.core.$ZodIssue, input: unknown): string {
   const path = pathToDotted(issue.path);
   // Walk the input by path to recover the received value.
   let received: unknown = input;

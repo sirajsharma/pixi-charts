@@ -144,6 +144,7 @@ export abstract class Chart {
   private readonly initialHeight: number | undefined;
 
   private resizeObserver: ResizeObserver | null = null;
+  private stopWatchingResolution: (() => void) | undefined;
   private activeTweens: (() => void)[] = [];
 
   private readonly handlers: { [K in ChartEventType]: Set<ChartEventHandler<K>> } = {
@@ -209,6 +210,9 @@ export abstract class Chart {
   private async initialize(): Promise<void> {
     const width = this.initialWidth ?? this.container.clientWidth;
     const height = this.initialHeight ?? this.container.clientHeight;
+    const view = this.container.ownerDocument.defaultView;
+    // Supersample fine strokes and small labels on low-density displays.
+    const renderResolution = () => Math.max(2, view?.devicePixelRatio ?? 1);
 
     const app = new Application();
     try {
@@ -217,7 +221,7 @@ export abstract class Chart {
         height,
         antialias: true,
         autoDensity: true,
-        resolution: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        resolution: renderResolution(),
         backgroundAlpha: 0,
       });
       if (this._destroyed) {
@@ -232,6 +236,20 @@ export abstract class Chart {
         this.handleResize();
       });
       this.resizeObserver.observe(this.container);
+
+      if (view && typeof view.matchMedia === 'function') {
+        const syncResolution = () => {
+          const resolution = renderResolution();
+          if (resolution !== app.renderer.resolution) app.renderer.resolution = resolution;
+          // Zoom and monitor changes can leave the CSS size unchanged. Watch the new density each time.
+          const query = view.matchMedia(`(resolution: ${String(view.devicePixelRatio)}dppx)`);
+          query.addEventListener('change', syncResolution, { once: true });
+          this.stopWatchingResolution = () => {
+            query.removeEventListener('change', syncResolution);
+          };
+        };
+        syncResolution();
+      }
 
       this.render();
       if (this.destroyed) return;
@@ -490,6 +508,9 @@ export abstract class Chart {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
     }
+
+    this.stopWatchingResolution?.();
+    this.stopWatchingResolution = undefined;
 
     if (this.app) {
       // PIXI v8 destroy signature:
