@@ -1,5 +1,20 @@
 # pixi-charts
 
+## 0.3.0
+
+### Minor Changes
+
+- ae509c7: Use labelField on categorical axes to display tick labels independently of band keys.
+- ae509c7: Subscribe to datum hover events and format plain-text tooltips using the original source row.
+- ae509c7: Use encoding.x2 on a horizontal bar chart to draw a quantitative interval per category. Both endpoints contribute to the domain, tooltip and hit area.
+- ae509c7: Honor explicit null measurements as gaps in line and area charts. Preserve their x positions, draw isolated observations, and downsample each uninterrupted run separately.
+- ae509c7: Add per-axis UTC parsing, calendar ticks and tooltip dates for temporal line, area and scatter charts.
+- ae509c7: Select a continuous x interval on line, area and scatter charts with a horizontal drag.
+
+### Patch Changes
+
+- ae509c7: Resolve chart initialization after the first Pixi frame, share concurrent initialization, and reject pending initialization when the chart is destroyed.
+
 ## 0.2.0
 
 ### Minor Changes
