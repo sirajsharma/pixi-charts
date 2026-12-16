@@ -4,7 +4,7 @@ description: Style hover tooltips with HTML and CSS.
 ---
 
 import { Code } from '@astrojs/starlight/components';
-import { TooltipDemo } from '../../../components/TooltipDemo';
+import { MeasurementDemo, TooltipDemo } from '../../../components/TooltipDemo';
 import renderer from '../../../examples/monthly-users-tooltip.ts?raw';
 import css from '../../../styles/monthly-users-tooltip.css?raw';
 
@@ -36,3 +36,20 @@ await render(spec, container, {
 ```
 
 Moving within a mark repositions the same content. Leaving the mark, calling `chart.update()`, or resizing the chart dismisses the tooltip. Omit the callback for the default text tooltip, or set `spec.options.showTooltip` to `false` to disable both the overlay and the callback.
+
+## Display source precision
+
+Here the first bar plots the number `1.2` and shows the source reading `1.200`. The `formatTooltip` callback returns plain text. If you pass both callbacks, `renderTooltip` takes precedence.
+
+<MeasurementDemo client:only="react" />
+
+```ts
+const chart = await render(spec, container, {
+  formatTooltip: (row) => String(row.reading),
+});
+const unsubscribe = chart.on('hover', (event) => {
+  output.textContent = event ? String(event.datum.reading) : '';
+});
+```
+
+Hover and click share the original row, its current index, the plot-local pointer position and any series name. A move off a mark, a plot exit or a redraw ends an active hover with `null`. Hover handlers also work with `showTooltip: false`. Call the returned unsubscribe function or `chart.off('hover', handler)` to remove one.

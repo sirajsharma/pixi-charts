@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { render, type ChartSpec, type Chart, type TooltipRenderer, type Theme } from 'pixi-charts';
+import { render, type ChartSpec, type Chart, type RenderOptions, type Theme } from 'pixi-charts';
 
-interface Props {
+interface Props extends RenderOptions {
   spec: ChartSpec;
-  renderTooltip?: TooltipRenderer;
   height?: number;
   className?: string;
   ariaLabel?: string;
@@ -12,7 +11,7 @@ interface Props {
    * time from the `render(spec, container)` call to the resolved chart
    * instance — used by the perf page to surface render time.
    */
-  onReady?: (durationMs: number) => void;
+  onReady?: (durationMs: number, chart: Chart) => void;
 }
 
 /**
@@ -36,6 +35,7 @@ function readStarlightTheme(): Theme {
 export function LiveChart({
   spec,
   renderTooltip,
+  formatTooltip,
   height = 400,
   className,
   ariaLabel,
@@ -78,7 +78,10 @@ export function LiveChart({
     setError(null);
 
     const t0 = performance.now();
-    render(themedSpec, containerRef.current, renderTooltip ? { renderTooltip } : undefined)
+    render(themedSpec, containerRef.current, {
+      ...(renderTooltip && { renderTooltip }),
+      ...(formatTooltip && { formatTooltip }),
+    })
       .then((chart) => {
         if (cancelled) {
           chart.destroy();
@@ -86,7 +89,7 @@ export function LiveChart({
         }
         chartRef.current = chart;
         setLoading(false);
-        onReady?.(performance.now() - t0);
+        onReady?.(performance.now() - t0, chart);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -100,7 +103,7 @@ export function LiveChart({
       chartRef.current?.destroy();
       chartRef.current = null;
     };
-  }, [themedSpec, onReady, renderTooltip]);
+  }, [themedSpec, onReady, renderTooltip, formatTooltip]);
 
   return (
     <div

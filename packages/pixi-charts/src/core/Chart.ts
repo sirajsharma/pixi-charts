@@ -6,6 +6,8 @@ import type { TooltipRenderer } from './Tooltip.js';
 export interface RenderOptions {
   /** Custom hover content. Strings are trusted HTML. */
   renderTooltip?: TooltipRenderer;
+  /** Plain-text hover content. A supplied renderTooltip takes precedence. */
+  formatTooltip?: (row: Record<string, unknown>) => string;
 }
 
 /**
@@ -39,10 +41,13 @@ export interface UpdateOptions {
 
 /**
  * Event types the public {@link Chart.on} / {@link Chart.off} API accepts.
- * Currently only `'click'`. Kept as a string-literal union so additional
- * events (e.g. `'hover'`) can be added without breaking the API shape.
  */
-export type ChartEventType = 'click';
+export type ChartEventType = keyof ChartEvents;
+
+interface ChartEvents {
+  click: ChartClickEvent;
+  hover: ChartClickEvent | null;
+}
 
 /**
  * Payload fired to handlers registered via {@link Chart.on}`('click', ...)`.
@@ -78,8 +83,8 @@ export interface ChartClickEvent {
   series?: string;
 }
 
-/** Handler signature for {@link Chart.on}`('click', handler)`. */
-export type ChartEventHandler = (event: ChartClickEvent) => void;
+/** Handler for a chart event. Defaults to the click payload for existing callers. */
+export type ChartEventHandler<K extends ChartEventType = 'click'> = (event: ChartEvents[K]) => void;
 
 /**
  * Abstract base class for every chart in `pixi-charts`.
@@ -127,6 +132,8 @@ export type ChartEventHandler = (event: ChartClickEvent) => void;
 export abstract class Chart {
   protected app: Application | null = null;
   protected readonly renderTooltip: TooltipRenderer | undefined;
+  protected readonly tooltipFormatter: RenderOptions['formatTooltip'];
+  private hovered = false;
   protected readonly container: HTMLElement;
 
   private readonly initialWidth: number | undefined;
@@ -135,11 +142,10 @@ export abstract class Chart {
   private resizeObserver: ResizeObserver | null = null;
   private activeTweens: (() => void)[] = [];
 
-  /**
-   * Click handlers registered via {@link on}. Cleared on {@link destroy}.
-   * @internal
-   */
-  private clickHandlers = new Set<ChartEventHandler>();
+  private readonly handlers: { [K in ChartEventType]: Set<ChartEventHandler<K>> } = {
+    click: new Set(),
+    hover: new Set(),
+  };
 
   /**
    * Carries {@link UpdateOptions} from {@link update} into the next
@@ -157,6 +163,7 @@ export abstract class Chart {
   constructor(opts: ChartOptions) {
     this.container = opts.container;
     this.renderTooltip = opts.renderTooltip;
+    this.tooltipFormatter = opts.formatTooltip;
     this.initialWidth = opts.width;
     this.initialHeight = opts.height;
   }
@@ -239,11 +246,7 @@ export abstract class Chart {
    * Register a handler for a chart event. Returns an unsubscribe function;
    * calling it (or {@link off}) removes the handler.
    *
-   * Currently only `'click'` is supported. Handlers receive a
-   * {@link ChartClickEvent} describing the clicked datum, its index, the
-   * plot-area-local pixel position, and (for multi-series charts) the
-   * series name. The library reports the click; what it means is up to
-   * the consumer — pair with {@link update} to build drilldown.
+   * Hover handlers receive the click payload on movement and null when the hit ends.
    *
    * Handlers are cleared automatically on {@link destroy}.
    *
@@ -255,41 +258,58 @@ export abstract class Chart {
    * // later: off();   //  or:  chart.off('click', handler);
    * ```
    */
-  on(_event: 'click', handler: ChartEventHandler): () => void {
-    this.clickHandlers.add(handler);
+  on<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): () => void {
+    this.handlers[event].add(handler);
     return () => {
-      this.clickHandlers.delete(handler);
+      this.off(event, handler);
     };
   }
 
-  /**
-   * Remove a previously registered click handler. No-op if the handler
-   * wasn't registered, or after {@link destroy}.
-   */
-  off(_event: 'click', handler: ChartEventHandler): void {
-    this.clickHandlers.delete(handler);
+  /** Remove a previously registered event handler. */
+  off<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): void {
+    this.handlers[event].delete(handler);
   }
 
-  /**
-   * Invoke every registered click handler with the given event. Each
-   * handler is invoked in a try/catch so one throwing handler does not
-   * block the others (errors are logged via `console.error`).
-   *
-   * Subclasses call this from their {@link import('./InteractionLayer.js').InteractionLayer} `onEvent`
-   * handler when the layer emits a `click`.
-   *
-   * @internal
-   */
-  protected emitClick(event: ChartClickEvent): void {
+  /** Notify event subscribers, isolating errors in individual handlers. */
+  protected emitEvent<K extends ChartEventType>(type: K, event: ChartEvents[K]): void {
     if (this._destroyed) return;
-    for (const handler of this.clickHandlers) {
+    for (const handler of this.handlers[type]) {
       try {
         handler(event);
       } catch (err) {
-        // Surface handler errors without breaking other handlers.
-        console.error('pixi-charts: click handler threw', err);
+        console.error(`pixi-charts: ${type} handler threw`, err);
       }
     }
+  }
+
+  /** Notify click subscribers. */
+  protected emitClick(event: ChartClickEvent): void {
+    this.emitEvent('click', event);
+  }
+
+  /** Publish the datum used by both pointer interactions. */
+  protected emitDatum(
+    type: 'click' | 'hover',
+    rows: readonly Record<string, unknown>[],
+    datum: Record<string, unknown>,
+    position: ChartClickEvent['position'],
+    series?: string,
+  ): void {
+    if (type === 'hover') this.hovered = true;
+    if (this.handlers[type].size === 0) return;
+    this.emitEvent(type, {
+      datum,
+      index: rows.indexOf(datum),
+      position,
+      ...(series ? { series } : {}),
+    });
+  }
+
+  /** Invalidate the public hover when the pointer leaves or the scene is redrawn. */
+  protected clearHover(): void {
+    if (!this.hovered) return;
+    this.hovered = false;
+    this.emitEvent('hover', null);
   }
 
   /**
@@ -313,6 +333,7 @@ export abstract class Chart {
     const options = this.pendingUpdateOptions;
     this.pendingUpdateOptions = undefined;
 
+    this.clearHover();
     this.onBeforeUpdate();
     this.ensureSetup();
     this.redrawData(options);
@@ -406,7 +427,7 @@ export abstract class Chart {
     this._destroyed = true;
 
     this.cancelAllTweens();
-    this.clickHandlers.clear();
+    for (const handlers of Object.values(this.handlers)) handlers.clear();
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

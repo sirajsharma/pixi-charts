@@ -179,6 +179,7 @@ vi.mock('pixi.js', () => {
 
 import { Application, Graphics, Sprite, Text } from 'pixi.js';
 
+import { render } from '../../src/spec/render.js';
 import { BarChart, buildBarHitTester, type BarRecord } from '../../src/charts/BarChart.js';
 import { bandAdapter, linearAdapter } from '../../src/core/ScaleAdapter.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
@@ -584,6 +585,57 @@ describe('BarChart — tooltip & interaction', () => {
     const tip = container.querySelector('div')!;
     expect(tip.textContent).toContain('<b>A</b>');
     expect(tip.children).toHaveLength(0);
+    chart.destroy();
+  });
+
+  it('reports original rows via public render and displays formatted text literally', async () => {
+    const container = makeContainer();
+    const row = { name: 'A', count: 1.2, reading: '1.200' };
+    const formatTooltip = vi.fn(
+      (datum: Record<string, unknown>) => `<b>${String(datum.reading)}</b>`,
+    );
+    const chart = await render(makeSpec({ data: [row] }), container, { formatTooltip });
+    const hover = vi.fn();
+    const click = vi.fn();
+    chart.on('hover', hover);
+    chart.on('click', click);
+    for (const kind of ['pointermove', 'pointerdown', 'pointerup']) {
+      fireOnInteractionSprite(kind, makePointerEvent({ x: 360, y: 400 }));
+    }
+    expect(click.mock.calls[0]![0].datum).toBe(row);
+    expect(hover.mock.calls[0]![0]).toEqual(click.mock.calls[0]![0]);
+    expect(hover.mock.calls[0]![0].datum).toBe(row);
+    expect(formatTooltip.mock.calls[0]![0]).toBe(row);
+    const tip = container.querySelector('div')!;
+    expect(tip.textContent).toBe('<b>1.200</b>');
+    expect(tip.children).toHaveLength(0);
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 361, y: 399 }));
+    expect(hover.mock.calls[1]![0].position).toEqual({ x: 361, y: 399 });
+    expect(formatTooltip).toHaveBeenCalledTimes(1);
+    const next = { ...row, reading: '1.20' };
+    chart.update([next]);
+    expect(hover).toHaveBeenLastCalledWith(null);
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 360, y: 400 }));
+    expect(hover.mock.lastCall![0].datum).toBe(next);
+    chart.off('hover', hover);
+    fireOnInteractionSprite('pointerleave', makePointerEvent({ x: 360, y: 400 }));
+    expect(hover).toHaveBeenCalledTimes(4);
+    chart.destroy();
+  });
+
+  it('gives renderTooltip precedence over formatTooltip', async () => {
+    const container = makeContainer();
+    const formatTooltip = vi.fn(() => 'unused');
+    const chart = new BarChart({
+      container,
+      spec: makeSpec(),
+      renderTooltip: () => '<b>custom</b>',
+      formatTooltip,
+    });
+    await chart.init();
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 120, y: 400 }));
+    expect(container.querySelector('b')?.textContent).toBe('custom');
+    expect(formatTooltip).not.toHaveBeenCalled();
     chart.destroy();
   });
 

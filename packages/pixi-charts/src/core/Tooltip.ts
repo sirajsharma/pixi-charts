@@ -44,6 +44,7 @@ export class Tooltip {
   constructor(
     opts: TooltipOptions,
     private readonly renderTooltip?: TooltipRenderer,
+    private readonly formatTooltip?: (row: Record<string, unknown>) => string,
   ) {
     this.container = opts.container;
 
@@ -129,7 +130,7 @@ export class Tooltip {
         if (typeof content === 'string') el.innerHTML = content;
         else el.replaceChildren(content);
       } else {
-        el.textContent = defaultText();
+        el.textContent = this.formatTooltip ? this.formatTooltip(row) : defaultText();
       }
       this.lastRow = row;
       // Make visible before measuring.

@@ -117,7 +117,15 @@ const AXIS_TITLE_WARN_LENGTH = 100;
  */
 export const chartSpecSchema: z.ZodType<ChartSpec> = z.object({
   type: chartTypeSchema,
-  data: z.array(z.record(z.unknown())).readonly(),
+  // Values in a datum are unrestricted. Validate the record itself without cloning it.
+  data: z
+    .array(
+      z.custom<Record<string, unknown>>(
+        (row) => z.getParsedType(row) === 'object',
+        'Expected a data row object',
+      ),
+    )
+    .readonly(),
   encoding: chartEncodingSchema,
   options: chartOptionsSchema.optional(),
   animation: animationOptionsSchema.optional(),

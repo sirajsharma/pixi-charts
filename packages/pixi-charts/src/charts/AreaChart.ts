@@ -206,7 +206,11 @@ export class AreaChart extends Chart {
       this.plotContainer.addChild(this.hoverMarker);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -490,19 +494,16 @@ export class AreaChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.point.datum;
-      const seriesName = event.datum.series.name;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-        // Internal single-series sentinel is '' — omit so consumers see
-        // `series === undefined` for single-series charts.
-        ...(seriesName !== '' ? { series: seriesName } : {}),
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(
+      event.type,
+      this.spec.data,
+      event.datum.point.datum,
+      event.position,
+      event.datum.series.name,
+    );
   }
 
   /** @internal */

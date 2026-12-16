@@ -245,6 +245,7 @@ import { gettingStartedBarSpec } from '../src/examples/getting-started-bar';
 import { gettingStartedSpec } from '../src/examples/getting-started-spec';
 import { heatmapDenseSpec } from '../src/examples/heatmap-dense';
 import { heatmapSparseSpec } from '../src/examples/heatmap-sparse';
+import { measurementSpec } from '../src/examples/measurement-tooltip';
 import { makeHeroSpec } from '../src/examples/hero-spec';
 import { lineMultiSpec } from '../src/examples/line-multi';
 import { lineGapsSpec } from '../src/examples/line-gaps';
@@ -295,6 +296,7 @@ const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['heatmapSparseSpec', heatmapSparseSpec],
   ['pieSpec', pieSpec],
   ['donutSpec', donutSpec],
+  ['measurementSpec', measurementSpec],
   ['makeHeroSpec(500)', makeHeroSpec(500)],
 ];
 
