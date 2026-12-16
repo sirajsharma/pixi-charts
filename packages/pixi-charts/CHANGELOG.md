@@ -1,5 +1,11 @@
 # pixi-charts
 
+## 0.2.0
+
+### Minor Changes
+
+- ad5d0c9: Support custom HTML and element tooltips on all six chart types with the renderTooltip callback.
+
 ## 0.1.1
 
 ### Patch Changes

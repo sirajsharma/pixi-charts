@@ -1,6 +1,6 @@
 {
   "name": "pixi-charts",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A WebGL-rendered TypeScript charting library built on PixiJS and D3 submodules. Renders tens of thousands of points at 60fps and stays interactive at 100k+ where Canvas-based libraries stall.",
   "license": "MIT",
   "author": "Siraj Sharma",
