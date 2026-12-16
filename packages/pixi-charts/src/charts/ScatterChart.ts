@@ -381,7 +381,11 @@ export class ScatterChart extends Chart {
     }
 
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -917,15 +921,10 @@ export class ScatterChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.datum;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(event.type, this.spec.data, event.datum.datum, event.position);
   }
 
   /** @internal */

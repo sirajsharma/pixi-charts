@@ -591,6 +591,27 @@ describe('ScatterChart — hover decoration', () => {
   // x=10 → 720; y=10 → 0.
   const PT_LAST = { x: 720, y: 0 };
 
+  it('reports movement, lost hits and plot exit with tooltips disabled', async () => {
+    const spec = { ...hoverSpec(), options: { showTooltip: false } };
+    const chart = new ScatterChart({ container: makeContainer(), spec });
+    await chart.init();
+    const hover = vi.fn();
+    const off = chart.on('hover', hover);
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_FIRST));
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_LAST));
+    expect(hover.mock.calls[1]![0].datum).toBe(spec.data[1]);
+    expect(hover.mock.calls[1]![0]).toMatchObject({ index: 1, position: PT_LAST });
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 200, y: 200 }));
+    expect(hover).toHaveBeenLastCalledWith(null);
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_LAST));
+    fireOnInteractionSprite('pointerleave', makePointerEvent(PT_LAST));
+    expect(hover).toHaveBeenLastCalledWith(null);
+    off();
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_FIRST));
+    expect(hover).toHaveBeenCalledTimes(5);
+    chart.destroy();
+  });
+
   it('creates an invisible overlay sprite (alpha 0, scale 0) after first render', async () => {
     const chart = new ScatterChart({ container: makeContainer(), spec: hoverSpec() });
     await chart.init();
