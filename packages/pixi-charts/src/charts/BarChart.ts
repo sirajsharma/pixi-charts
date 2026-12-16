@@ -4,7 +4,7 @@ import { scaleBand, scaleLinear } from 'd3-scale';
 import { Container, Graphics } from 'pixi.js';
 
 import { Axis, type AxisOptions } from '../core/Axis.js';
-import { Chart, type UpdateOptions } from '../core/Chart.js';
+import { Chart, type RenderOptions, type UpdateOptions } from '../core/Chart.js';
 import { getCategoricalColor, type CategoricalSchemeName } from '../core/ColorScheme.js';
 import {
   InteractionLayer,
@@ -104,7 +104,7 @@ interface BarSetup {
   legendItems: ColorLegendItem[] | null;
 }
 
-export interface BarChartOptions {
+export interface BarChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Parsed and validated spec. */
@@ -182,7 +182,6 @@ export class BarChart extends Chart {
   private tooltip: Tooltip | null = null;
   private interactionLayer: InteractionLayer<BarRecord> | null = null;
   private legend: Legend | null = null;
-  private lastTooltipContent: string | null = null;
 
   /**
    * The bar currently under the pointer. Reference identity (the same
@@ -198,7 +197,7 @@ export class BarChart extends Chart {
 
   constructor(opts: BarChartOptions) {
     super({
-      container: opts.container,
+      ...opts,
       width: resolveWidth(opts.spec, opts.container),
       height: resolveHeight(opts.spec, opts.container),
     });
@@ -256,7 +255,6 @@ export class BarChart extends Chart {
 
   protected override onBeforeUpdate(): void {
     this.tooltip?.hide();
-    this.lastTooltipContent = null;
     this.hoveredRecord = null;
     this.hoverProgress = 0;
     if (this.hoverAnimationCancel !== null) {
@@ -287,7 +285,7 @@ export class BarChart extends Chart {
       this.barsContainer.addChild(this.barsGraphics);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container });
+      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
     }
   }
 
@@ -849,23 +847,12 @@ export class BarChart extends Chart {
       if (event.isNewDatum) {
         this.applyHoverDecoration(event.datum);
       }
-      if (this.tooltip !== null) {
-        if (event.isNewDatum || this.lastTooltipContent === null) {
-          this.lastTooltipContent = this.formatTooltip(event.datum);
-        }
-        const rect = this.container.getBoundingClientRect();
-        const localX = event.globalPosition.x - rect.left;
-        const localY = event.globalPosition.y - rect.top;
-        this.tooltip.show({
-          x: localX,
-          y: localY,
-          content: this.lastTooltipContent,
-        });
-      }
+      this.tooltip?.show(event.globalPosition, event.datum.datum, () =>
+        this.formatTooltip(event.datum),
+      );
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-      this.lastTooltipContent = null;
     } else {
       // Narrowed to ClickEvent — hover/leave handled above.
       const datum = event.datum.datum;

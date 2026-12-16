@@ -5,7 +5,7 @@ import { timeFormat } from 'd3-time-format';
 import { Container, Graphics, Particle, ParticleContainer, Sprite, type Texture } from 'pixi.js';
 
 import { Axis, type AxisOptions } from '../core/Axis.js';
-import { Chart, type UpdateOptions } from '../core/Chart.js';
+import { Chart, type RenderOptions, type UpdateOptions } from '../core/Chart.js';
 import {
   getCategoricalColor,
   getSequentialColor,
@@ -114,7 +114,7 @@ interface ScatterSetup {
   maxRadius: number;
 }
 
-export interface ScatterChartOptions {
+export interface ScatterChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Parsed and validated spec. */
@@ -236,7 +236,6 @@ export class ScatterChart extends Chart {
   private interactionLayer: InteractionLayer<ScatterRecord> | null = null;
   private legend: Legend | null = null;
   private currentLegendKind: 'continuous' | 'categorical' | null = null;
-  private lastTooltipContent: string | null = null;
 
   /**
    * Hover decoration — a single overlay {@link Sprite} sharing the particle
@@ -256,7 +255,7 @@ export class ScatterChart extends Chart {
 
   constructor(opts: ScatterChartOptions) {
     super({
-      container: opts.container,
+      ...opts,
       width: resolveWidth(opts.spec, opts.container),
       height: resolveHeight(opts.spec, opts.container),
     });
@@ -321,7 +320,6 @@ export class ScatterChart extends Chart {
 
   protected override onBeforeUpdate(): void {
     this.tooltip?.hide();
-    this.lastTooltipContent = null;
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
       this.hoverAnimationCancel = null;
@@ -383,7 +381,7 @@ export class ScatterChart extends Chart {
     }
 
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container });
+      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
     }
   }
 
@@ -913,21 +911,12 @@ export class ScatterChart extends Chart {
       if (event.isNewDatum) {
         this.applyHoverDecoration(event.datum);
       }
-      if (this.tooltip !== null) {
-        if (event.isNewDatum || this.lastTooltipContent === null) {
-          this.lastTooltipContent = this.formatTooltip(event.datum);
-        }
-        const rect = this.container.getBoundingClientRect();
-        this.tooltip.show({
-          x: event.globalPosition.x - rect.left,
-          y: event.globalPosition.y - rect.top,
-          content: this.lastTooltipContent,
-        });
-      }
+      this.tooltip?.show(event.globalPosition, event.datum.datum, () =>
+        this.formatTooltip(event.datum),
+      );
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-      this.lastTooltipContent = null;
     } else {
       // Narrowed to ClickEvent — hover/leave handled above.
       const datum = event.datum.datum;

@@ -1,7 +1,7 @@
 import { Container, Graphics } from 'pixi.js';
 
 import { Axis } from '../core/Axis.js';
-import { Chart, type UpdateOptions } from '../core/Chart.js';
+import { Chart, type RenderOptions, type UpdateOptions } from '../core/Chart.js';
 import {
   InteractionLayer,
   type HitTester,
@@ -43,7 +43,7 @@ const HOVER_MARKER_RADIUS = 6;
 /** Duration (ms) of hover decoration fade-in / fade-out. */
 const HOVER_ANIMATION_MS = 120;
 
-export interface AreaChartOptions {
+export interface AreaChartOptions extends RenderOptions {
   /** DOM element the chart canvas will be appended to. */
   container: HTMLElement;
   /** Parsed and validated spec. */
@@ -104,7 +104,6 @@ export class AreaChart extends Chart {
   private tooltip: Tooltip | null = null;
   private interactionLayer: InteractionLayer<CartesianHit> | null = null;
   private legend: Legend | null = null;
-  private lastTooltipContent: string | null = null;
 
   /**
    * Hover decoration — a filled circle drawn at the active datum on the
@@ -120,7 +119,7 @@ export class AreaChart extends Chart {
 
   constructor(opts: AreaChartOptions) {
     super({
-      container: opts.container,
+      ...opts,
       width: resolveWidth(opts.spec, opts.container),
       height: resolveHeight(opts.spec, opts.container),
     });
@@ -176,7 +175,6 @@ export class AreaChart extends Chart {
 
   protected override onBeforeUpdate(): void {
     this.tooltip?.hide();
-    this.lastTooltipContent = null;
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
       this.hoverAnimationCancel = null;
@@ -208,7 +206,7 @@ export class AreaChart extends Chart {
       this.plotContainer.addChild(this.hoverMarker);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container });
+      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
     }
   }
 
@@ -480,23 +478,12 @@ export class AreaChart extends Chart {
       if (event.isNewDatum) {
         this.applyHoverDecoration(event.datum);
       }
-      if (this.tooltip !== null) {
-        if (event.isNewDatum || this.lastTooltipContent === null) {
-          this.lastTooltipContent = this.formatTooltip(event.datum);
-        }
-        const rect = this.container.getBoundingClientRect();
-        const localX = event.globalPosition.x - rect.left;
-        const localY = event.globalPosition.y - rect.top;
-        this.tooltip.show({
-          x: localX,
-          y: localY,
-          content: this.lastTooltipContent,
-        });
-      }
+      this.tooltip?.show(event.globalPosition, event.datum.point.datum, () =>
+        this.formatTooltip(event.datum),
+      );
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-      this.lastTooltipContent = null;
     } else {
       // Narrowed to ClickEvent — hover/leave handled above.
       const datum = event.datum.point.datum;

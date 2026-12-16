@@ -18,6 +18,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * extra primitives Scatter / Heatmap need (Particle, ParticleContainer,
  * BufferImageSource, Texture as a constructible class).
  */
+type PointerHandler = (event: { client: Point; getLocalPosition: () => Point }) => void;
+const pointerHandlers = new Map<string, PointerHandler>();
+
 vi.mock('pixi.js', () => {
   class MockContainer {
     children: any[] = [];
@@ -68,7 +71,10 @@ vi.mock('pixi.js', () => {
     scale = { x: 1, y: 1, set: vi.fn() };
     tint = 0;
     texture: unknown;
-    on = vi.fn(() => this);
+    on = vi.fn((name: string, handler: PointerHandler) => {
+      pointerHandlers.set(name, handler);
+      return this;
+    });
     off = vi.fn(() => this);
     constructor(t: unknown) {
       super();
@@ -166,6 +172,9 @@ import { HeatmapChart } from '../../src/charts/HeatmapChart.js';
 import { LineChart } from '../../src/charts/LineChart.js';
 import { PieChart } from '../../src/charts/PieChart.js';
 import { ScatterChart } from '../../src/charts/ScatterChart.js';
+import { render } from '../../src/spec/render.js';
+import { MockResizeObserver } from '../setup.js';
+import type { Point } from '../../src/core/InteractionLayer.js';
 import type { Chart } from '../../src/core/Chart.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
 
@@ -313,7 +322,7 @@ const cases: ChartCase[] = [
   },
 ];
 
-beforeEach(() => undefined);
+beforeEach(() => pointerHandlers.clear());
 
 describe.each(cases)('Chart.update — $name', ({ ctor, spec, newData }) => {
   it('throws when called before init() has resolved', () => {
@@ -351,6 +360,57 @@ describe.each(cases)('Chart.update — $name', ({ ctor, spec, newData }) => {
     const chart = new ctor({ container, spec });
     await chart.init();
     expect(() => chart.update(newData)).not.toThrow();
+    chart.destroy();
+  });
+});
+
+// A plot-local point inside the first mark of each fixture above.
+const firstMark: Record<ChartSpec['type'], Point> = {
+  line: { x: 0, y: 268 },
+  area: { x: 0, y: 268 },
+  bar: { x: 120, y: 400 },
+  pie: { x: 450, y: 284 },
+  scatter: { x: 0, y: 536 },
+  heatmap: { x: 90, y: 130 },
+};
+
+describe.each(cases)('Custom tooltips — $name', ({ spec }) => {
+  it('renders the hovered row once and refreshes it after leave, update, and resize', async () => {
+    const container = makeContainer();
+    const data = spec.data.map((row, index) => ({ ...row, label: index + 1 }));
+    const renderTooltip = vi.fn(
+      (row: Record<string, unknown>) => `<b>${Number(row.label).toString()}</b>`,
+    );
+    const chart = await render({ ...spec, data }, container, { renderTooltip });
+    const point = firstMark[spec.type];
+    const event = { client: point, getLocalPosition: () => point };
+    const move = pointerHandlers.get('pointermove')!;
+    move(event);
+    expect(renderTooltip).toHaveBeenCalledWith(data[0]);
+    const tip = container.querySelector('div')!;
+    const first = tip.querySelector('b');
+    expect(first?.textContent).toBe('1');
+
+    const left = tip.style.left;
+    move({ ...event, client: { x: point.x + 2, y: point.y } });
+    expect(tip.style.left).not.toBe(left);
+    expect(tip.querySelector('b')).toBe(first);
+    expect(renderTooltip).toHaveBeenCalledTimes(1);
+
+    pointerHandlers.get('pointerleave')!(event);
+    expect(tip.style.display).toBe('none');
+    move(event);
+    expect(renderTooltip).toHaveBeenCalledTimes(2);
+
+    chart.update(data.map((row) => ({ ...row, label: 7 })));
+    expect(tip.style.display).toBe('none');
+    move(event);
+    expect(tip.querySelector('b')?.textContent).toBe('7');
+
+    MockResizeObserver.instances[0]!.trigger([]);
+    expect(tip.style.display).toBe('none');
+    move(event);
+    expect(renderTooltip).toHaveBeenCalledTimes(4);
     chart.destroy();
   });
 });

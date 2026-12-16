@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { render, type ChartSpec, type Chart, type Theme } from 'pixi-charts';
+import { render, type ChartSpec, type Chart, type TooltipRenderer, type Theme } from 'pixi-charts';
 
 interface Props {
   spec: ChartSpec;
+  renderTooltip?: TooltipRenderer;
   height?: number;
   className?: string;
   ariaLabel?: string;
@@ -32,7 +33,14 @@ function readStarlightTheme(): Theme {
   return 'light';
 }
 
-export function LiveChart({ spec, height = 400, className, ariaLabel, onReady }: Props) {
+export function LiveChart({
+  spec,
+  renderTooltip,
+  height = 400,
+  className,
+  ariaLabel,
+  onReady,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<Chart | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +78,7 @@ export function LiveChart({ spec, height = 400, className, ariaLabel, onReady }:
     setError(null);
 
     const t0 = performance.now();
-    render(themedSpec, containerRef.current)
+    render(themedSpec, containerRef.current, renderTooltip ? { renderTooltip } : undefined)
       .then((chart) => {
         if (cancelled) {
           chart.destroy();
@@ -92,7 +100,7 @@ export function LiveChart({ spec, height = 400, className, ariaLabel, onReady }:
       chartRef.current?.destroy();
       chartRef.current = null;
     };
-  }, [themedSpec, onReady]);
+  }, [themedSpec, onReady, renderTooltip]);
 
   return (
     <div

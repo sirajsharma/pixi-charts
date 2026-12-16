@@ -82,7 +82,7 @@ describe('Tooltip — show()', () => {
     const tooltip = new Tooltip({ container });
     stubTooltipSize(container, 80, 30);
 
-    tooltip.show({ x: 50, y: 50, content: 'hello' });
+    tooltip.show({ x: 50, y: 50 }, {}, () => 'hello');
 
     const el = container.lastElementChild as HTMLElement;
     expect(el.style.display).toBe('block');
@@ -97,7 +97,7 @@ describe('Tooltip — show()', () => {
     const tooltip = new Tooltip({ container });
     stubTooltipSize(container, 80, 30);
 
-    tooltip.show({ x: 10, y: 10, content: '<b>bold</b>' });
+    tooltip.show({ x: 10, y: 10 }, {}, () => '<b>bold</b>');
 
     const el = container.lastElementChild as HTMLElement;
     expect(el.textContent).toBe('<b>bold</b>');
@@ -106,37 +106,19 @@ describe('Tooltip — show()', () => {
     expect(el.children).toHaveLength(0);
   });
 
-  it('appends an HTMLElement as a child', () => {
+  it('installs the returned element and replaces it when the row changes', () => {
     const container = makeContainer();
-    const tooltip = new Tooltip({ container });
-    stubTooltipSize(container, 80, 30);
-
-    const inner = document.createElement('span');
-    inner.textContent = 'rich';
-    inner.className = 'custom';
-    tooltip.show({ x: 10, y: 10, content: inner });
-
-    const el = container.lastElementChild as HTMLElement;
-    expect(el.children).toHaveLength(1);
-    expect(el.children[0]).toBe(inner);
-  });
-
-  it('clears previous HTMLElement children before appending a new one', () => {
-    const container = makeContainer();
-    const tooltip = new Tooltip({ container });
-    stubTooltipSize(container, 80, 30);
-
     const first = document.createElement('span');
-    first.textContent = 'first';
-    tooltip.show({ x: 10, y: 10, content: first });
+    const second = document.createElement('strong');
+    const tooltip = new Tooltip({ container }, (row) => (row.id === 1 ? first : second));
+    const point = { x: 10, y: 10 };
 
-    const second = document.createElement('span');
-    second.textContent = 'second';
-    tooltip.show({ x: 10, y: 10, content: second });
-
-    const el = container.lastElementChild as HTMLElement;
+    tooltip.show(point, { id: 1 }, () => '');
+    const el = container.lastElementChild!;
+    expect(el.firstElementChild).toBe(first);
+    tooltip.show(point, { id: 2 }, () => '');
     expect(el.children).toHaveLength(1);
-    expect(el.children[0]).toBe(second);
+    expect(el.firstElementChild).toBe(second);
   });
 });
 
@@ -147,7 +129,7 @@ describe('Tooltip — edge avoidance', () => {
     stubTooltipSize(container, 100, 30);
 
     // x=380, tooltip width 100, offset 8 → 380+8+100=488 > 400 → flip left.
-    tooltip.show({ x: 380, y: 50, content: 'edge' });
+    tooltip.show({ x: 380, y: 50 }, {}, () => 'edge');
 
     const el = container.lastElementChild as HTMLElement;
     // Expected: left = 380 - 100 - 8 = 272.
@@ -161,7 +143,7 @@ describe('Tooltip — edge avoidance', () => {
     stubTooltipSize(container, 60, 80);
 
     // y=280, tooltip height 80, offset 8 → 280+8+80=368 > 300 → flip up.
-    tooltip.show({ x: 50, y: 280, content: 'edge' });
+    tooltip.show({ x: 50, y: 280 }, {}, () => 'edge');
 
     const el = container.lastElementChild as HTMLElement;
     // Expected: top = 280 - 80 - 8 = 192.
@@ -174,7 +156,7 @@ describe('Tooltip — edge avoidance', () => {
     const tooltip = new Tooltip({ container });
     stubTooltipSize(container, 100, 80);
 
-    tooltip.show({ x: 380, y: 280, content: 'corner' });
+    tooltip.show({ x: 380, y: 280 }, {}, () => 'corner');
 
     const el = container.lastElementChild as HTMLElement;
     expect(parseInt(el.style.left, 10)).toBeLessThan(380);
@@ -188,7 +170,7 @@ describe('Tooltip — edge avoidance', () => {
 
     // x=0: preferred placement is 0 + 8 = 8 (already inside) — no overflow,
     // no clamp action needed. Sanity check that the new clamp didn't push it.
-    tooltip.show({ x: 0, y: 50, content: 'left' });
+    tooltip.show({ x: 0, y: 50 }, {}, () => 'left');
     const el = container.lastElementChild as HTMLElement;
     expect(parseInt(el.style.left, 10)).toBe(8);
   });
@@ -203,7 +185,7 @@ describe('Tooltip — edge avoidance', () => {
     // x=5, tooltip width 200 → preferred 5+8+200=213 (fits, no flip).
     // Cursor at x=395 with tooltip width 410 → flip target = 395-410-8 = -23.
     stubTooltipSize(container, 410, 30);
-    tooltip.show({ x: 395, y: 50, content: 'wide' });
+    tooltip.show({ x: 395, y: 50 }, {}, () => 'wide');
     const el = container.lastElementChild as HTMLElement;
     expect(parseInt(el.style.left, 10)).toBe(0);
   });
@@ -214,7 +196,7 @@ describe('Tooltip — edge avoidance', () => {
     // Cursor at bottom with a tooltip taller than the canvas → flip target
     // 280 - 320 - 8 = -48; should clamp to 0.
     stubTooltipSize(container, 60, 320);
-    tooltip.show({ x: 50, y: 280, content: 'tall' });
+    tooltip.show({ x: 50, y: 280 }, {}, () => 'tall');
     const el = container.lastElementChild as HTMLElement;
     expect(parseInt(el.style.top, 10)).toBe(0);
   });
@@ -226,7 +208,7 @@ describe('Tooltip — edge avoidance', () => {
     // final position must clamp to (0, 0) — aligning to the near edge is
     // preferable to escaping past it.
     stubTooltipSize(container, 200, 200);
-    tooltip.show({ x: 50, y: 50, content: 'huge' });
+    tooltip.show({ x: 50, y: 50 }, {}, () => 'huge');
     const el = container.lastElementChild as HTMLElement;
     expect(parseInt(el.style.left, 10)).toBe(0);
     expect(parseInt(el.style.top, 10)).toBe(0);
@@ -237,7 +219,7 @@ describe('Tooltip — edge avoidance', () => {
     const tooltip = new Tooltip({ container });
     stubTooltipSize(container, 60, 30);
 
-    tooltip.show({ x: 100, y: 100, content: 'center' });
+    tooltip.show({ x: 100, y: 100 }, {}, () => 'center');
     const el = container.lastElementChild as HTMLElement;
     // 100 + 8 = 108 horizontally, 100 + 8 = 108 vertically. No flip, no clamp.
     expect(el.style.left).toBe('108px');
@@ -250,7 +232,7 @@ describe('Tooltip — hide()', () => {
     const container = makeContainer();
     const tooltip = new Tooltip({ container });
     stubTooltipSize(container, 80, 30);
-    tooltip.show({ x: 10, y: 10, content: 'hi' });
+    tooltip.show({ x: 10, y: 10 }, {}, () => 'hi');
 
     const el = container.lastElementChild as HTMLElement;
     expect(el.style.display).toBe('block');
@@ -299,7 +281,7 @@ describe('Tooltip — destroy()', () => {
     tooltip.destroy();
 
     expect(() => {
-      tooltip.show({ x: 0, y: 0, content: 'late' });
+      tooltip.show({ x: 0, y: 0 }, {}, () => 'late');
     }).toThrow(/cannot show\(\) after destroy/);
   });
 });

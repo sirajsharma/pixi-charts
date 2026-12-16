@@ -575,11 +575,30 @@ describe('BarChart — tooltip & interaction', () => {
     chart.destroy();
   });
 
+  it('displays markup-like category labels as literal text by default', async () => {
+    const container = makeContainer();
+    const spec = makeSpec({ data: [{ name: '<b>A</b>', count: 10 }] });
+    const chart = new BarChart({ container, spec });
+    await chart.init();
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 360, y: 400 }));
+    const tip = container.querySelector('div')!;
+    expect(tip.textContent).toContain('<b>A</b>');
+    expect(tip.children).toHaveLength(0);
+    chart.destroy();
+  });
+
   it('does NOT create a tooltip when showTooltip: false', async () => {
     const container = makeContainer();
-    const chart = new BarChart({ container, spec: makeSpec({ options: { showTooltip: false } }) });
+    const renderTooltip = vi.fn(() => 'custom');
+    const chart = new BarChart({
+      container,
+      spec: makeSpec({ options: { showTooltip: false } }),
+      renderTooltip,
+    });
     await chart.init();
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 120, y: 400 }));
     expect(container.querySelector('div')).toBeNull();
+    expect(renderTooltip).not.toHaveBeenCalled();
     chart.destroy();
   });
 });

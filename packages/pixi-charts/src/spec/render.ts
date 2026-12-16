@@ -4,7 +4,7 @@ import { HeatmapChart } from '../charts/HeatmapChart.js';
 import { LineChart } from '../charts/LineChart.js';
 import { PieChart } from '../charts/PieChart.js';
 import { ScatterChart } from '../charts/ScatterChart.js';
-import type { Chart } from '../core/Chart.js';
+import type { Chart, RenderOptions } from '../core/Chart.js';
 
 import type { ChartSpec } from './ChartSpec.js';
 import { validateChartSpec } from './validate.js';
@@ -55,37 +55,41 @@ import { validateChartSpec } from './validate.js';
  *
  * @throws {ChartSpecValidationError} If `spec` fails validation.
  */
-export async function render(spec: ChartSpec, container: HTMLElement): Promise<Chart> {
+export async function render(
+  spec: ChartSpec,
+  container: HTMLElement,
+  options?: RenderOptions,
+): Promise<Chart> {
   const validated = validateChartSpec(spec);
 
   switch (validated.type) {
     case 'line': {
-      const chart = new LineChart({ container, spec: validated });
+      const chart = new LineChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
     case 'area': {
-      const chart = new AreaChart({ container, spec: validated });
+      const chart = new AreaChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
     case 'bar': {
-      const chart = new BarChart({ container, spec: validated });
+      const chart = new BarChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
     case 'scatter': {
-      const chart = new ScatterChart({ container, spec: validated });
+      const chart = new ScatterChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
     case 'heatmap': {
-      const chart = new HeatmapChart({ container, spec: validated });
+      const chart = new HeatmapChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
     case 'pie': {
-      const chart = new PieChart({ container, spec: validated });
+      const chart = new PieChart({ ...options, container, spec: validated });
       await chart.init();
       return chart;
     }
