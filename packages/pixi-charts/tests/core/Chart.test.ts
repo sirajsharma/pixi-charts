@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MockResizeObserver } from '../setup.js';
 
@@ -19,9 +19,11 @@ vi.mock('pixi.js', () => {
 
     canvas: HTMLCanvasElement = document.createElement('canvas');
     renderer = {
+      resolution: 1,
       resize: vi.fn((_w: number, _h: number) => undefined),
     };
-    init = vi.fn(async (_opts?: unknown): Promise<void> => {
+    init = vi.fn(async (opts: { resolution: number }): Promise<void> => {
+      this.renderer.resolution = opts.resolution;
       // Intentionally async to mirror PIXI v8's contract.
       await initialize();
     });
@@ -81,6 +83,10 @@ function makeContainer(width = 800, height = 600): HTMLElement {
 
 beforeEach(() => {
   MockApp.instances = [];
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('Chart — construction', () => {
@@ -192,6 +198,39 @@ describe('Chart — init()', () => {
 });
 
 describe('Chart — resize', () => {
+  it('renders at a minimum of 2× and tracks higher display densities until destroyed', async () => {
+    const density = vi.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(1);
+    let query: MediaQueryList;
+    const queries = vi.spyOn(window, 'matchMedia').mockImplementation((media) => {
+      query = Object.assign(new EventTarget(), { media }) as MediaQueryList;
+      return query;
+    });
+    const chart = new TestChart({ container: makeContainer(640, 360) });
+    await chart.init();
+    const app = MockApp.instances[0]!;
+    expect(app.init).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 640, height: 360, resolution: 2, autoDensity: true }),
+    );
+
+    for (const [next, expected] of [
+      [1.25, 2],
+      [3, 3],
+      [2.5, 2.5],
+      [1, 2],
+    ] as const) {
+      expect(query!.media).toBe(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
+      density.mockReturnValue(next);
+      query!.dispatchEvent(new Event('change'));
+      expect(app.renderer.resolution).toBe(expected);
+    }
+
+    chart.destroy();
+    density.mockReturnValue(3);
+    query!.dispatchEvent(new Event('change'));
+    expect(app.renderer.resolution).toBe(2);
+    expect(queries).toHaveBeenCalledTimes(5);
+  });
+
   it('forwards a container size change to the renderer and re-renders', async () => {
     const container = makeContainer(800, 600);
     const chart = new TestChart({ container });
