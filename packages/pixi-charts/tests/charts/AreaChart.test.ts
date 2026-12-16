@@ -139,6 +139,7 @@ vi.mock('pixi.js', () => {
   }
 
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas: HTMLCanvasElement = document.createElement('canvas');
     stage: MockContainer = new MockContainer();
@@ -191,6 +192,7 @@ import { AreaChart } from '../../src/charts/AreaChart.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
 
 type MockGfx = {
+  circleCalls: { x: number; y: number; r: number }[];
   clearCalls: number;
   fillCalls: { color?: number; alpha?: number }[];
   strokeCalls: { color?: number; width?: number; alpha?: number }[];
@@ -711,4 +713,42 @@ describe('AreaChart — click events', () => {
     expect(handler).not.toHaveBeenCalled();
     chart.destroy();
   });
+});
+
+it('resolves the first non-null categorical label and falls back to the band key', async () => {
+  const spec = makeSpec({
+    data: [
+      { x: 'A', label: null, y: 1, rowLabel: 'First row' },
+      { x: 'A', label: 'Lobby', y: 2 },
+      { x: 'A', label: 'Ignored', y: 3 },
+      { x: 'Fallback', y: 4 },
+    ],
+    encoding: {
+      x: { field: 'x', type: 'categorical', labelField: 'label' },
+      y: { field: 'y', type: 'quantitative' },
+    },
+  });
+  const chart = new AreaChart({ container: makeContainer(), spec });
+  await chart.init();
+  const labels = MockText.instances.filter((t) => !t.destroyed).map((t) => t.text);
+  expect(labels).toEqual(expect.arrayContaining(['Lobby', 'Fallback']));
+  expect(labels).not.toContain('Ignored');
+  chart.destroy();
+});
+
+it('opens and closes gaps on update, drawing each run and isolated point', async () => {
+  const data = [null, 0, 5, null, 3, null, null].map((y, x) => ({ x, y }));
+  const chart = new AreaChart({ container: makeContainer(), spec: makeSpec({ data }) });
+  await chart.init();
+  const current = () =>
+    MockGraphics.gInstances.find((g) => !g.destroyed && g.strokeCalls.some((s) => s.width === 2))!;
+  expect(current().lineToCalls).toHaveLength(4);
+  expect(current().circleCalls.map((p) => p.x)).toEqual([480]);
+  chart.update(data.map((row) => ({ ...row, y: row.y ?? 2 })));
+  expect(current().circleCalls).toHaveLength(0);
+  expect(current().lineToCalls).toHaveLength(14);
+  chart.update(data);
+  expect(current().lineToCalls).toHaveLength(4);
+  expect(current().circleCalls).toHaveLength(1);
+  chart.destroy();
 });

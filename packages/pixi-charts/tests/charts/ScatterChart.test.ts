@@ -179,6 +179,7 @@ vi.mock('pixi.js', () => {
   }
 
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas = document.createElement('canvas');
     stage = new MockContainer();
@@ -240,7 +241,7 @@ const MockApp = Application as unknown as {
 };
 const MockPC = ParticleContainer as unknown as {
   pcInstances: {
-    particleChildren: { x: number }[];
+    particleChildren: { x: number; y: number }[];
     alpha: number;
     parent: unknown;
     update: ReturnType<typeof vi.fn>;
@@ -450,8 +451,8 @@ describe('ScatterChart — size resolution', () => {
 
 describe('buildScatterHitTester', () => {
   const records: ScatterRecord[] = [
-    { x: 10, y: 10, radius: 4, color: 1, datum: { id: 'a' } },
-    { x: 90, y: 90, radius: 4, color: 2, datum: { id: 'b' } },
+    { x: 10, y: 10, radius: 4, color: 1, index: 0, datum: { id: 'a' } },
+    { x: 90, y: 90, radius: 4, color: 2, index: 1, datum: { id: 'b' } },
   ];
   const index = new SpatialIndex<ScatterRecord>(records.map((r) => ({ x: r.x, y: r.y, datum: r })));
 
@@ -564,6 +565,33 @@ function findHoverOverlay(): (typeof MockSprite.sInstances)[number] {
   return found;
 }
 
+it.each(['x', 'y'] as const)(
+  'renders UTC values on the %s axis across the March DST change',
+  async (axis) => {
+    const data = ['2024-03-09', '2024-03-10T00:00', '2024-03-09T16:00:00-08:00', '2024-03-12'].map(
+      (day, i) => ({ day, i }),
+    );
+    const time = { field: 'day', type: 'temporal' as const, utc: true };
+    const number = { field: 'i', type: 'quantitative' as const };
+    const container = makeContainer();
+    const chart = new ScatterChart({
+      container,
+      spec: makeSpec({
+        data,
+        encoding: axis === 'x' ? { x: time, y: number } : { x: number, y: time },
+      }),
+    });
+    await chart.init();
+    const points = MockPC.pcInstances[0]!.particleChildren;
+    const expected = axis === 'x' ? [0, 240, 240, 720] : [536, (536 * 2) / 3, (536 * 2) / 3, 0];
+    points.forEach((p, i) => expect(p[axis]).toBeCloseTo(expected[i]!));
+    expect(MockTxt.instances.map((t) => t.text)).toContain('Mar 12');
+    fireOnInteractionSprite('pointermove', makePointerEvent(points[1]!));
+    expect(container.textContent).toContain('day: Mar 10, 2024');
+    chart.destroy();
+  },
+);
+
 describe('ScatterChart — hover decoration', () => {
   beforeEach(() => {
     setMediaMatch('(prefers-reduced-motion: reduce)', true);
@@ -590,6 +618,27 @@ describe('ScatterChart — hover decoration', () => {
   const PT_FIRST = { x: 0, y: 536 };
   // x=10 → 720; y=10 → 0.
   const PT_LAST = { x: 720, y: 0 };
+
+  it('reports movement, lost hits and plot exit with tooltips disabled', async () => {
+    const spec = { ...hoverSpec(), options: { showTooltip: false } };
+    const chart = new ScatterChart({ container: makeContainer(), spec });
+    await chart.init();
+    const hover = vi.fn();
+    const off = chart.on('hover', hover);
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_FIRST));
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_LAST));
+    expect(hover.mock.calls[1]![0].datum).toBe(spec.data[1]);
+    expect(hover.mock.calls[1]![0]).toMatchObject({ index: 1, position: PT_LAST });
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 200, y: 200 }));
+    expect(hover).toHaveBeenLastCalledWith(null);
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_LAST));
+    fireOnInteractionSprite('pointerleave', makePointerEvent(PT_LAST));
+    expect(hover).toHaveBeenLastCalledWith(null);
+    off();
+    fireOnInteractionSprite('pointermove', makePointerEvent(PT_FIRST));
+    expect(hover).toHaveBeenCalledTimes(5);
+    chart.destroy();
+  });
 
   it('creates an invisible overlay sprite (alpha 0, scale 0) after first render', async () => {
     const chart = new ScatterChart({ container: makeContainer(), spec: hoverSpec() });

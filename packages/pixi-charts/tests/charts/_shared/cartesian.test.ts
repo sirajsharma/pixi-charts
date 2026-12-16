@@ -55,6 +55,9 @@ import {
   DEFAULT_WIDTH,
   buildCartesianHitTester,
   buildCartesianSetup,
+  buildCartesianAxisPrep,
+  buildCartesianSeries,
+  toDate,
   formatCartesianTooltip,
   resolveHeight,
   resolveMargin,
@@ -126,6 +129,58 @@ describe('buildCartesianSetup — series grouping', () => {
     const { xAxis, yAxis } = buildCartesianSetup(spec(), 400, 300);
     expect(xAxis).toBeInstanceOf(Axis);
     expect(yAxis).toBeInstanceOf(Axis);
+  });
+});
+
+describe('UTC temporal axes', () => {
+  it.each(['line', 'area'] as const)(
+    'uses UTC instants, calendar ticks and labels on %s',
+    (type) => {
+      const dates = [
+        '2024-03-09',
+        '2024-03-10T00:00',
+        '2024-03-09T16:00:00-08:00',
+        new Date('2024-03-11T00:00:00Z'),
+        Date.UTC(2024, 2, 12),
+      ];
+      const chartSpec = spec({
+        type,
+        data: dates.map((x, y) => ({ x, y })),
+        encoding: {
+          x: { field: 'x', type: 'temporal', utc: true },
+          y: { field: 'y', type: 'quantitative' },
+        },
+      });
+      const series = buildCartesianSeries(chartSpec);
+      const { xAdapter, yAdapter, xAxisOpts } = buildCartesianAxisPrep(chartSpec, series, 720, 536);
+      const days = [9, 10, 11, 12].map((day) => Date.UTC(2024, 2, day));
+      expect(xAdapter.ticks(3).map(Number)).toEqual(days);
+      expect(xAdapter.ticks(3).map((v) => xAxisOpts.tickFormat!(v))).toEqual([
+        'Mar 09',
+        'Mar 10',
+        'Mar 11',
+        'Mar 12',
+      ]);
+      expect(series[0]!.points.map((p) => xAdapter.scale(p.xRaw))).toEqual([0, 240, 240, 480, 720]);
+      const hit = buildCartesianHitTester(
+        series,
+        xAdapter,
+        yAdapter,
+        20,
+      )({ x: 240, y: yAdapter.scale(1) });
+      expect(formatCartesianTooltip('x', 'y', 'temporal', hit!, true)).toBe(
+        'x: Mar 10, 2024 • y: 1',
+      );
+    },
+  );
+  it('preserves local interpretation when utc is omitted and keeps explicit instants', () => {
+    const wallTime = '2024-03-10T00:30:00.001';
+    expect(toDate(wallTime)).toEqual(new Date(2024, 2, 10, 0, 30, 0, 1));
+    expect(toDate(wallTime, true)).toEqual(new Date(Date.UTC(2024, 2, 10, 0, 30, 0, 1)));
+    const date = new Date('2024-03-10T07:30:00Z');
+    expect(toDate(date, true)).toBe(date);
+    expect(toDate(date.getTime(), true)).toEqual(date);
+    expect(toDate('2024-03-10T08:30:00+01:00', true)).toEqual(date);
   });
 });
 
@@ -229,9 +284,9 @@ describe('buildCartesianHitTester — continuous x-axis', () => {
       color: 0,
       downsampled: false,
       points: [
-        { xNum: 0, xRaw: 0, y: 0, datum: {} },
-        { xNum: 10, xRaw: 10, y: 100, datum: {} },
-        { xNum: 20, xRaw: 20, y: 50, datum: {} },
+        { index: 0, xNum: 0, xRaw: 0, y: 0, datum: {} },
+        { index: 1, xNum: 10, xRaw: 10, y: 100, datum: {} },
+        { index: 2, xNum: 20, xRaw: 20, y: 50, datum: {} },
       ],
     },
   ];
@@ -260,8 +315,8 @@ describe('buildCartesianHitTester — band x-axis', () => {
         color: 0,
         downsampled: false,
         points: [
-          { xNum: 0, xRaw: 'a', y: 10, datum: {} },
-          { xNum: 1, xRaw: 'b', y: 20, datum: {} },
+          { index: 0, xNum: 0, xRaw: 'a', y: 10, datum: {} },
+          { index: 1, xNum: 1, xRaw: 'b', y: 20, datum: {} },
         ],
       },
     ];
@@ -281,7 +336,7 @@ describe('buildCartesianHitTester — band x-axis', () => {
 describe('formatCartesianTooltip', () => {
   const mk = (xRaw: number | string | Date, y: number): CartesianHit => ({
     series: { name: 's', color: 0, downsampled: false, points: [] },
-    point: { xNum: 0, xRaw, y, datum: {} },
+    point: { index: 0, xNum: 0, xRaw, y, datum: {} },
   });
 
   it('formats a quantitative x', () => {
@@ -345,5 +400,59 @@ describe('resolve helpers', () => {
     expect(resolveWidth(spec(), el(640, 480))).toBe(640);
     expect(resolveWidth(spec(), el(0, 0))).toBe(DEFAULT_WIDTH);
     expect(resolveHeight(spec(), el(0, 0))).toBe(DEFAULT_HEIGHT);
+  });
+});
+
+describe('explicit null observations', () => {
+  it('retains the seven dates and rejects nearby hits in gaps after sorting', () => {
+    const data = [null, 0, 5, null, 3, null, null].map((y, i) => ({
+      x: new Date(Date.UTC(2024, 2, 9 + i)),
+      y,
+    }));
+    const chartSpec = spec({
+      data: [...data].reverse(),
+      encoding: {
+        x: { field: 'x', type: 'temporal' },
+        y: { field: 'y', type: 'quantitative' },
+      },
+    });
+    const { series, xAdapter, yAdapter } = buildCartesianSetup(chartSpec, 60, 100);
+    expect(series[0]!.points.map((p) => p.xRaw)).toEqual(data.map((row) => row.x));
+    expect(xAdapter.scale(data[0]!.x)).toBe(0);
+    expect(xAdapter.scale(data[6]!.x)).toBe(60);
+    const hit = buildCartesianHitTester(series, xAdapter, yAdapter, 20);
+    for (const row of data) {
+      const result = hit({ x: xAdapter.scale(row.x), y: yAdapter.scale(row.y ?? 3) });
+      if (row.y === null) expect(result).toBeNull();
+      else expect(result?.point.datum).toBe(row);
+    }
+  });
+
+  it('splits series independently, including entirely missing series', () => {
+    const data = [
+      { x: 1, y: null, group: 'a' },
+      { x: 0, y: 1, group: 'a' },
+      { x: 2, y: 1, group: 'a' },
+      { x: 0, y: null, group: 'b' },
+      { x: 1, y: null, group: 'b' },
+      { x: 2, y: null, group: 'b' },
+    ];
+    const { encoding } = spec();
+    const [a, b] = buildCartesianSeries(
+      spec({ data, encoding: { ...encoding, color: { field: 'group' } } }),
+    );
+    expect(a!.runs.map((run) => run.map((p) => p.xNum))).toEqual([[0], [2]]);
+    expect(b!.runs).toEqual([]);
+    expect(b!.points).toHaveLength(3);
+  });
+
+  it('retains both endpoints of each run through LTTB', () => {
+    const data = Array.from({ length: 16001 }, (_, x) => ({ x, y: x === 8000 ? null : x % 7 }));
+    const [series] = buildCartesianSeries(spec({ data }));
+    expect(series!.downsampled).toBe(true);
+    expect(series!.runs.map((run) => [run[0]!.xNum, run[run.length - 1]!.xNum])).toEqual([
+      [0, 7999],
+      [8001, 16000],
+    ]);
   });
 });

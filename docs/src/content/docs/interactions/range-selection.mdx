@@ -1,0 +1,29 @@
+---
+title: Range selection
+description: Select a numeric or temporal interval on the horizontal axis.
+---
+
+import { RangeSelectionDemo } from '../../../components/RangeSelectionDemo';
+
+Drag in either direction to select an interval between observations. The dates below the chart show the selected instants in UTC.
+
+<RangeSelectionDemo client:only="react" />
+
+Enable `options.xRangeSelection` on a line, area or scatter chart with a quantitative or temporal x axis. The selection starts anywhere inside the plot and appears after five CSS pixels of horizontal movement. Releasing outside clamps the interval to the axis bounds.
+
+```ts
+const chart = await render(
+  {
+    ...spec,
+    options: { ...spec.options, xRangeSelection: true },
+  },
+  container,
+);
+
+const unsubscribe = chart.on('rangeSelect', ({ start, end }) => {
+  // start <= end. Temporal axes return Date values and numeric axes return numbers.
+  showInterval(start, end);
+});
+```
+
+A completed drag fires once. A short click on a datum still fires the usual click event. A pointer cancellation, window focus loss or redraw clears an unfinished selection.

@@ -1,7 +1,6 @@
 import { extent } from 'd3-array';
 import { format as d3format } from 'd3-format';
-import { scaleLinear, scaleSqrt, scaleTime } from 'd3-scale';
-import { timeFormat } from 'd3-time-format';
+import { scaleLinear, scaleSqrt } from 'd3-scale';
 import { Container, Graphics, Particle, ParticleContainer, Sprite, type Texture } from 'pixi.js';
 
 import { Axis, type AxisOptions } from '../core/Axis.js';
@@ -19,7 +18,7 @@ import {
   type InteractionEvent,
 } from '../core/InteractionLayer.js';
 import { Legend } from '../core/Legend.js';
-import { linearAdapter, timeAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
+import { linearAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
@@ -35,6 +34,8 @@ import {
   resolveMargin,
   resolveWidth,
   stringifyKey,
+  formatTemporalTooltip,
+  temporalAdapter,
   toDate,
   toNumber,
 } from './_shared/cartesian.js';
@@ -89,6 +90,7 @@ export interface ScatterRecord {
   radius: number;
   color: number;
   datum: Record<string, unknown>;
+  index: number;
 }
 
 /** Continuous-legend descriptor (quantitative colour). @internal */
@@ -263,18 +265,6 @@ export class ScatterChart extends Chart {
   }
 
   /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher hands back a fully-rendered
-   * chart.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
-  }
-
-  /**
    * Destroy every owned primitive plus the shared particle texture, in
    * addition to the base-class teardown. Idempotent.
    */
@@ -319,6 +309,7 @@ export class ScatterChart extends Chart {
   }
 
   protected override onBeforeUpdate(): void {
+    this.interactionLayer?.cancelRange();
     this.tooltip?.hide();
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
@@ -381,7 +372,11 @@ export class ScatterChart extends Chart {
     }
 
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -473,6 +468,7 @@ export class ScatterChart extends Chart {
     );
 
     this.setupInteractionAndTooltip(setup.maxRadius);
+    if (this.spec.options?.xRangeSelection) this.bindXRange(this.interactionLayer, setup.xAdapter);
 
     this.didInitialRender = true;
   }
@@ -568,35 +564,38 @@ export class ScatterChart extends Chart {
     const yTemporal = enc.y?.type === 'temporal';
 
     const readX = (row: Record<string, unknown>): AxisValue | null =>
-      xTemporal ? toDate(row[xField]) : toNumber(row[xField]);
+      xTemporal ? toDate(row[xField], enc.x?.utc) : toNumber(row[xField]);
     const readY = (row: Record<string, unknown>): AxisValue | null =>
-      yTemporal ? toDate(row[yField]) : toNumber(row[yField]);
+      yTemporal ? toDate(row[yField], enc.y?.utc) : toNumber(row[yField]);
 
     // Keep only rows that have a usable (x, y); a point with no position
     // can't be plotted (validation already warned about sparse columns).
-    const rows: { row: Record<string, unknown>; xv: AxisValue; yv: AxisValue }[] = [];
-    for (const row of this.spec.data) {
+    const rows: { row: Record<string, unknown>; index: number; xv: AxisValue; yv: AxisValue }[] =
+      [];
+    for (const [index, row] of this.spec.data.entries()) {
       const xv = readX(row);
       const yv = readY(row);
       if (xv === null || yv === null) continue;
-      rows.push({ row, xv, yv });
+      rows.push({ row, index, xv, yv });
     }
 
     const xAdapter = this.buildAdapter(
       xTemporal,
       rows.map((r) => r.xv),
       [0, plotWidth],
+      enc.x?.utc,
     );
     const yAdapter = this.buildAdapter(
       yTemporal,
       rows.map((r) => r.yv),
       [plotHeight, 0],
+      enc.y?.utc,
     );
 
     const radiusOf = this.buildSizeScale();
 
     let maxRadius = 0;
-    const records: ScatterRecord[] = rows.map(({ row, xv, yv }) => {
+    const records: ScatterRecord[] = rows.map(({ row, index, xv, yv }) => {
       const radius = radiusOf(row);
       if (radius > maxRadius) maxRadius = radius;
       return {
@@ -605,6 +604,7 @@ export class ScatterChart extends Chart {
         radius,
         color: colorOf(row),
         datum: row,
+        index,
       };
     });
 
@@ -622,7 +622,7 @@ export class ScatterChart extends Chart {
       scale: xAdapter,
       orientation: 'bottom',
       length: plotWidth,
-      tickFormat: xTemporal ? (v) => timeFormat('%b %d')(v as Date) : (v) => d3format('~g')(v),
+      tickFormat: xTemporal ? xAdapter.tickFormat(undefined, '%b %d') : (v) => d3format('~g')(v),
       showChrome,
       ...chromeColors,
       ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
@@ -631,7 +631,7 @@ export class ScatterChart extends Chart {
       scale: yAdapter,
       orientation: 'left',
       length: plotHeight,
-      tickFormat: yTemporal ? (v) => timeFormat('%b %d')(v as Date) : (v) => d3format('~s')(v),
+      tickFormat: yTemporal ? yAdapter.tickFormat(undefined, '%b %d') : (v) => d3format('~s')(v),
       showGrid,
       gridLength: plotWidth,
       showChrome,
@@ -654,13 +654,10 @@ export class ScatterChart extends Chart {
     temporal: boolean,
     values: readonly AxisValue[],
     range: [number, number],
+    utc = false,
   ): ScaleAdapter<AxisValue> {
     if (temporal) {
-      const [a, b] = extent(values as Date[]);
-      const scale = scaleTime()
-        .domain([a ?? new Date(0), b ?? new Date(1)])
-        .range(range);
-      return timeAdapter(scale) as unknown as ScaleAdapter<AxisValue>;
+      return temporalAdapter(values as Date[], range, utc) as ScaleAdapter<AxisValue>;
     }
     const [a, b] = extent(values as number[]);
     const scale = scaleLinear()
@@ -917,15 +914,10 @@ export class ScatterChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.datum;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */
@@ -934,19 +926,19 @@ export class ScatterChart extends Chart {
     const xField = enc.x?.field ?? 'x';
     const yField = enc.y?.field ?? 'y';
     const fmtNum = d3format(',.2~f');
-    const fmt = (field: string, type: string | undefined): string => {
+    const fmt = (field: string, type: string | undefined, utc = false): string => {
       const raw = record.datum[field];
       if (type === 'temporal') {
-        const d = toDate(raw);
-        return d === null ? String(raw) : timeFormat('%b %d, %Y')(d);
+        const d = toDate(raw, utc);
+        return d === null ? String(raw) : formatTemporalTooltip(d, utc);
       }
       const n = toNumber(raw);
       return n === null ? String(raw) : fmtNum(n);
     };
 
     const parts = [
-      `${xField}: ${fmt(xField, enc.x?.type)}`,
-      `${yField}: ${fmt(yField, enc.y?.type)}`,
+      `${xField}: ${fmt(xField, enc.x?.type, enc.x?.utc)}`,
+      `${yField}: ${fmt(yField, enc.y?.type, enc.y?.utc)}`,
     ];
     if (enc.color !== undefined) {
       parts.push(

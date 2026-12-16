@@ -10,16 +10,16 @@ import {
   InteractionLayer,
   type HitTester,
   type InteractionEvent,
-  type Point,
 } from '../core/InteractionLayer.js';
 import { Legend } from '../core/Legend.js';
 import { bandAdapter, linearAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
+import { categoryLabels, fitBandLabel } from './_shared/categoryLabels.js';
 import { measureBandAxisMargin } from '../core/text.js';
 import type { ResolvedThemeColors } from '../core/theme.js';
-import type { ChartSpec } from '../spec/ChartSpec.js';
+import type { AnimationOptions, ChartSpec } from '../spec/ChartSpec.js';
 
 import {
   COLOR_GROUP_WARN_THRESHOLD,
@@ -75,8 +75,11 @@ type Orientation = 'vertical' | 'horizontal';
  */
 export interface BarRecord {
   category: string;
+  /** Encoded start of a range bar. Ordinary bars start at zero. */
+  start?: number;
   value: number;
   datum: Record<string, unknown>;
+  index: number;
   color: number;
 }
 
@@ -151,16 +154,8 @@ export class BarChart extends Chart {
   private readonly orientation: Orientation;
 
   private records: BarRecord[] = [];
-  /**
-   * Per-bar value currently being drawn. Parallel to {@link records}. The
-   * enter animation interpolates these from `0` up to each record's
-   * `value`; an animated `update()` interpolates from the previous values
-   * to the new ones. The `redrawBars` path reads only this array, which
-   * keeps both animations a single drawing loop.
-   *
-   * @internal
-   */
-  private displayValues: number[] = [];
+  private displayValues: { start: number; end: number }[] = [];
+  private readonly rectangles: BarRectangle[] = [];
 
   private plotContainer: Container | null = null;
   /**
@@ -203,18 +198,6 @@ export class BarChart extends Chart {
     });
     this.spec = opts.spec;
     this.orientation = opts.spec.options?.orientation ?? 'vertical';
-  }
-
-  /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher hands back a fully-rendered
-   * chart.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
   }
 
   /**
@@ -285,7 +268,11 @@ export class BarChart extends Chart {
       this.barsContainer.addChild(this.barsGraphics);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -304,7 +291,18 @@ export class BarChart extends Chart {
     // Legend items are derived from the color encoding alone — independent of
     // plot pixel dimensions — so we can size the legend before committing to
     // the final plot rect (which the legend's width feeds into).
-    const legendItems = this.computeLegendItems();
+    const x2 = this.spec.encoding.x2;
+    const { x, y } = this.spec.encoding;
+    const rows =
+      x2 && x && y
+        ? this.spec.data.filter(
+            (row) =>
+              row[y.field] != null &&
+              toNumber(row[x.field]) !== null &&
+              toNumber(row[x2.field]) !== null,
+          )
+        : this.spec.data;
+    const legendItems = this.computeLegendItems(rows);
     const showLegend = this.spec.options?.showLegend !== false;
     const shouldShowLegend = showLegend && legendItems !== null && legendItems.length > 0;
 
@@ -336,7 +334,10 @@ export class BarChart extends Chart {
     // Pre-measure the band-axis labels so the relevant margin grows to fit
     // long category names (capped at the cross-axis cap inside
     // measureBandAxisMargin).
-    const categories = this.extractCategories();
+    const encoding =
+      this.orientation === 'horizontal' ? this.spec.encoding.y : this.spec.encoding.x;
+    const label = categoryLabels(this.spec, encoding);
+    const categories = this.extractCategories(rows).map(label);
     const labelStyle = { fontFamily: 'sans-serif', fontSize: 11 };
     const bandMargin =
       this.orientation === 'horizontal'
@@ -363,7 +364,14 @@ export class BarChart extends Chart {
       return;
     }
 
-    const setup = this.buildSetup(plotWidth, plotHeight, themeColors, bandMargin.truncated);
+    const setup = this.buildSetup(
+      rows,
+      plotWidth,
+      plotHeight,
+      themeColors,
+      label,
+      bandMargin.truncated,
+    );
 
     // Capture previous values BEFORE replacing records so we can animate
     // from the old state into the new. Only valid when categories are
@@ -373,7 +381,7 @@ export class BarChart extends Chart {
     const categoriesIdentical =
       prevRecords.length === setup.records.length &&
       prevRecords.every((r, i) => r.category === setup.records[i]?.category);
-    const prevValues = categoriesIdentical ? prevRecords.map((r) => r.value) : null;
+    const prevValues = this.displayValues;
 
     this.records = setup.records;
     this.bandAdapterRef = setup.bandAdapter;
@@ -427,14 +435,14 @@ export class BarChart extends Chart {
     const enter = this.spec.animation?.enter ?? true;
     const isFirstRender = !this.didInitialRender;
     const wantEnterAnim = isFirstRender && enter !== false;
-    const wantUpdateAnim = !isFirstRender && wantAnimate && prevValues !== null;
-
+    const targets = this.records.map((r) => ({ start: r.start ?? 0, end: r.value }));
     if (wantEnterAnim) {
-      this.runEnterAnimation(typeof enter === 'object' ? enter : {});
-    } else if (wantUpdateAnim) {
-      this.runUpdateAnimation(prevValues);
+      const collapsed = targets.map(({ start }) => ({ start, end: start }));
+      this.animateBars(collapsed, targets, typeof enter === 'object' ? enter : {});
+    } else if (wantAnimate && categoriesIdentical) {
+      this.animateBars(prevValues, targets, {});
     } else {
-      this.displayValues = this.records.map((r) => r.value);
+      this.displayValues = targets;
       this.redrawBars();
     }
 
@@ -450,7 +458,7 @@ export class BarChart extends Chart {
    *
    * @internal
    */
-  private computeLegendItems(): ColorLegendItem[] | null {
+  private computeLegendItems(rows: ChartSpec['data']): ColorLegendItem[] | null {
     const colorField = this.spec.encoding.color?.field;
     if (colorField === undefined) return null;
     const scheme =
@@ -459,7 +467,7 @@ export class BarChart extends Chart {
 
     const seen = new Set<string>();
     const order: string[] = [];
-    for (const row of this.spec.data) {
+    for (const row of rows) {
       const key = stringifyKey(row[colorField]);
       if (!seen.has(key)) {
         seen.add(key);
@@ -478,7 +486,7 @@ export class BarChart extends Chart {
    *
    * @internal
    */
-  private extractCategories(): string[] {
+  private extractCategories(rows: ChartSpec['data']): string[] {
     const enc = this.spec.encoding;
     const categoryField =
       this.orientation === 'horizontal' ? (enc.y?.field ?? '') : (enc.x?.field ?? '');
@@ -486,7 +494,7 @@ export class BarChart extends Chart {
       this.orientation === 'horizontal' ? (enc.x?.field ?? '') : (enc.y?.field ?? '');
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const row of this.spec.data) {
+    for (const row of rows) {
       if (toNumber(row[valueField]) === null) continue;
       const cat = String(row[categoryField]);
       if (!seen.has(cat)) {
@@ -507,9 +515,11 @@ export class BarChart extends Chart {
    * @internal
    */
   private buildSetup(
+    rows: ChartSpec['data'],
     plotWidth: number,
     plotHeight: number,
     themeColors: ResolvedThemeColors,
+    label: (key: string) => string,
     truncatedCategoryLabels: Map<string, string> | null,
   ): BarSetup {
     const enc = this.spec.encoding;
@@ -527,7 +537,7 @@ export class BarChart extends Chart {
     const colorIndex = new Map<string, number>();
     if (colorField !== undefined) {
       const seen = new Set<string>();
-      for (const row of this.spec.data) {
+      for (const row of rows) {
         const key = stringifyKey(row[colorField]);
         if (!seen.has(key)) {
           seen.add(key);
@@ -554,9 +564,10 @@ export class BarChart extends Chart {
     const records: BarRecord[] = [];
     const categories: string[] = [];
     const seenCat = new Set<string>();
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const value = toNumber(row[valueField]);
-      if (value === null) continue;
+      const end = enc.x2 ? toNumber(row[enc.x2.field]) : value;
+      if (value === null || end === null || (enc.x2 && row[categoryField] == null)) continue;
       const category = String(row[categoryField]);
       if (!seenCat.has(category)) {
         seenCat.add(category);
@@ -566,16 +577,25 @@ export class BarChart extends Chart {
         colorField === undefined
           ? getCategoricalColor(scheme, 0)
           : getCategoricalColor(scheme, colorIndex.get(stringifyKey(row[colorField])) ?? 0);
-      records.push({ category, value, datum: row, color });
+      records.push({
+        category,
+        value: end,
+        datum: row,
+        index,
+        color,
+        ...(enc.x2 && { start: value }),
+      });
     }
 
     // Value-axis domain: anchor at zero when all values are non-negative,
     // otherwise span [min, max] so a zero-crossing baseline lands correctly
     // (same rule as the shared cartesian y-axis).
-    const values = records.map((r) => r.value);
+    const values = enc.x2
+      ? records.flatMap((r) => [r.start ?? 0, r.value])
+      : records.map((r) => r.value);
     const minV = d3min(values) ?? 0;
     const maxV = d3max(values) ?? 1;
-    const valueDomain: [number, number] = minV >= 0 ? [0, maxV] : [minV, maxV];
+    const valueDomain: [number, number] = [enc.x2 ? minV : Math.min(0, minV), maxV];
 
     const bandScale = scaleBand().domain(categories).padding(BAND_PADDING);
     const valueScale = scaleLinear().domain(valueDomain).nice();
@@ -593,10 +613,13 @@ export class BarChart extends Chart {
     // Pre-truncated band-axis tick formatter. When measurement decided some
     // category labels exceed the margin cap, render their ellipsized form
     // instead of the original so the on-screen text matches reserved space.
-    const bandTickFormat =
-      truncatedCategoryLabels === null
-        ? undefined
-        : (v: string): string => truncatedCategoryLabels.get(v) ?? v;
+    const bandTickFormat = (key: string): string => {
+      const text = label(key);
+      if (this.orientation === 'vertical' && enc.x?.labelField !== undefined) {
+        return fitBandLabel(text, bandScale.bandwidth());
+      }
+      return truncatedCategoryLabels?.get(text) ?? text;
+    };
 
     const chromeColors = {
       labelColor: themeColors.label,
@@ -627,7 +650,7 @@ export class BarChart extends Chart {
         length: plotHeight,
         showChrome,
         ...chromeColors,
-        ...(bandTickFormat !== undefined ? { tickFormat: bandTickFormat } : {}),
+        tickFormat: bandTickFormat,
         ...(yTitle !== undefined && yTitle !== '' ? { title: yTitle } : {}),
       };
     } else {
@@ -642,7 +665,7 @@ export class BarChart extends Chart {
         length: plotWidth,
         showChrome,
         ...chromeColors,
-        ...(bandTickFormat !== undefined ? { tickFormat: bandTickFormat } : {}),
+        tickFormat: bandTickFormat,
         ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
       };
       yAxisOpts = {
@@ -679,84 +702,29 @@ export class BarChart extends Chart {
     };
   }
 
-  /**
-   * Compute a bar's pixel rectangle for a given `displayValue` — the
-   * currently-drawn value (animated state, not necessarily the record's
-   * final value). With a linear value scale and baseline at
-   * `valueAdapter.scale(0)`, plugging in the interpolated value yields the
-   * bar edge at every animation frame — correct for positive and negative
-   * values alike.
-   *
-   * @internal
-   */
-  private barRect(
-    record: BarRecord,
-    bandAdapter: ScaleAdapter<string>,
-    valueAdapter: ScaleAdapter<number>,
-    baseline: number,
-    displayValue: number,
-  ): { x: number; y: number; width: number; height: number } {
-    const bandPos = bandAdapter.scale(record.category);
-    const bandSize = bandAdapter.bandwidth?.() ?? 0;
-    const valuePx = valueAdapter.scale(displayValue);
-    const lo = Math.min(valuePx, baseline);
-    const extent = Math.abs(valuePx - baseline);
-    if (this.orientation === 'horizontal') {
-      return { x: lo, y: bandPos, width: extent, height: bandSize };
-    }
-    return { x: bandPos, y: lo, width: bandSize, height: extent };
-  }
-
-  /**
-   * Run the first-frame enter animation: tween a single 0 → 1 progress with
-   * `displayValues[i] = records[i].value * progress`. Honors
-   * `spec.animation.enter` (`object` → `duration` / `ease`), and
-   * reduced-motion via `tween()`.
-   *
-   * @internal
-   */
-  private runEnterAnimation(enterOptions: {
-    duration?: number;
-    ease?: import('../core/animation.js').EasingName;
-  }): void {
+  private animateBars(
+    from: { start: number; end: number }[],
+    to: { start: number; end: number }[],
+    timing: Exclude<AnimationOptions['enter'], boolean | undefined>,
+  ): void {
     if (this.app === null) return;
-    const targets = this.records.map((r) => r.value);
-    this.displayValues = this.records.map(() => 0);
+    this.displayValues = from;
     this.redrawBars();
-    const tweenOpts: Parameters<typeof tween>[1] = {
-      onUpdate: (p) => {
-        this.displayValues = targets.map((v) => v * p);
-        this.redrawBars();
-      },
-    };
-    if (enterOptions.duration !== undefined) tweenOpts.duration = enterOptions.duration;
-    if (enterOptions.ease !== undefined) tweenOpts.ease = enterOptions.ease;
-    const cancel = tween(this.app.ticker, tweenOpts);
-    this.addTween(cancel);
-  }
-
-  /**
-   * Run an animated update: tween from the previous values into the new
-   * record values. Called only when categories are elementwise identical
-   * to the previous render — otherwise the orchestrator snaps.
-   *
-   * @internal
-   */
-  private runUpdateAnimation(prevValues: number[]): void {
-    if (this.app === null) return;
-    const targets = this.records.map((r) => r.value);
-    this.displayValues = prevValues.slice();
-    this.redrawBars();
-    const cancel = tween(this.app.ticker, {
-      onUpdate: (p) => {
-        this.displayValues = targets.map((target, i) => {
-          const prev = prevValues[i] ?? 0;
-          return prev + (target - prev) * p;
-        });
-        this.redrawBars();
-      },
-    });
-    this.addTween(cancel);
+    this.addTween(
+      tween(this.app.ticker, {
+        ...timing,
+        onUpdate: (p) => {
+          this.displayValues = to.map((target, i) => {
+            const old = from[i] ?? target;
+            return {
+              start: old.start + (target.start - old.start) * p,
+              end: old.end + (target.end - old.end) * p,
+            };
+          });
+          this.redrawBars();
+        },
+      }),
+    );
   }
 
   /**
@@ -774,7 +742,7 @@ export class BarChart extends Chart {
     const valueAdapter = this.valueAdapterRef;
     if (graphics === null || bandAdapter === null || valueAdapter === null) return;
 
-    const baseline = valueAdapter.scale(0);
+    this.rectangles.length = 0;
     const hovered = this.hoveredRecord;
     const lighten = this.hoverProgress * HOVER_LIGHTEN_AMOUNT;
 
@@ -782,8 +750,16 @@ export class BarChart extends Chart {
     for (let i = 0; i < this.records.length; i += 1) {
       const record = this.records[i];
       if (record === undefined) continue;
-      const displayValue = this.displayValues[i] ?? record.value;
-      const r = this.barRect(record, bandAdapter, valueAdapter, baseline, displayValue);
+      const display = this.displayValues[i];
+      const r = barRect(
+        record,
+        this.orientation,
+        bandAdapter,
+        valueAdapter,
+        display?.start,
+        display?.end,
+      );
+      this.rectangles.push(r);
       const fill = record === hovered ? lightenColor(record.color, lighten) : record.color;
       graphics.rect(r.x, r.y, r.width, r.height).fill({ color: fill, alpha: 1 });
     }
@@ -802,7 +778,13 @@ export class BarChart extends Chart {
     const bandAdapter = this.bandAdapterRef;
     const valueAdapter = this.valueAdapterRef;
     if (bandAdapter === null || valueAdapter === null) return () => null;
-    return buildBarHitTester(this.records, this.orientation, bandAdapter, valueAdapter);
+    return buildBarHitTester(
+      this.records,
+      this.orientation,
+      bandAdapter,
+      valueAdapter,
+      this.rectangles,
+    );
   }
 
   /**
@@ -853,15 +835,10 @@ export class BarChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.datum;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */
@@ -873,7 +850,13 @@ export class BarChart extends Chart {
         : (enc.x?.field ?? 'category');
     const valueField =
       this.orientation === 'horizontal' ? (enc.x?.field ?? 'value') : (enc.y?.field ?? 'value');
-    return formatCategoryValueTooltip(categoryField, record.category, valueField, record.value);
+    const first = formatCategoryValueTooltip(
+      categoryField,
+      record.category,
+      valueField,
+      record.start ?? record.value,
+    );
+    return enc.x2 ? `${first} • ${enc.x2.field}: ${d3format(',.2~f')(record.value)}` : first;
   }
 
   /**
@@ -980,63 +963,47 @@ function updateBarAxis(
   }
 }
 
-/**
- * Pure bar hit-tester (exported-shaped as a module function, like the
- * cartesian one, so it can be unit-tested without a PIXI Application).
- *
- * `bandAdapter` is the categorical axis (x for vertical, y for horizontal);
- * `valueAdapter` the quantitative one. The pointer must fall inside a band
- * **and** between the baseline (`valueAdapter.scale(0)`) and the bar's value
- * edge. Returns the matching {@link BarRecord} or `null`.
- *
- * Exported for unit testing (not re-exported from the package root, so it
- * stays out of the public API surface — same posture as the cartesian
- * hit-tester).
- *
- * @internal
- */
+interface BarRectangle {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function barRect(
+  record: BarRecord,
+  orientation: Orientation,
+  band: ScaleAdapter<string>,
+  value: ScaleAdapter<number>,
+  start = record.start ?? 0,
+  end = record.value,
+): BarRectangle {
+  const a = value.scale(start);
+  const b = value.scale(end);
+  const size = band.bandwidth?.() ?? 0;
+  const pos = band.scale(record.category);
+  if (orientation === 'vertical') {
+    return { x: pos, y: Math.min(a, b), width: size, height: Math.abs(a - b) };
+  }
+  if (record.start !== undefined && start === end) {
+    const [left, right] = value.range();
+    return { x: Math.max(left, Math.min(right - 2, a - 1)), y: pos, width: 2, height: size };
+  }
+  return { x: Math.min(a, b), y: pos, width: Math.abs(a - b), height: size };
+}
+
+/** Test against the rectangles actually drawn, including the current tween frame. */
 export function buildBarHitTester(
   records: readonly BarRecord[],
   orientation: Orientation,
   bandAdapter: ScaleAdapter<string>,
   valueAdapter: ScaleAdapter<number>,
+  rectangles = records.map((r) => barRect(r, orientation, bandAdapter, valueAdapter)),
 ): HitTester<BarRecord> {
-  const bandSize = bandAdapter.bandwidth?.() ?? 0;
-  const baseline = valueAdapter.scale(0);
-  const byCategory = new Map<string, BarRecord[]>();
-  for (const r of records) {
-    let arr = byCategory.get(r.category);
-    if (arr === undefined) {
-      arr = [];
-      byCategory.set(r.category, arr);
-    }
-    arr.push(r);
-  }
-
-  return (point: Point): BarRecord | null => {
-    // Which pointer axis runs along the band depends on orientation:
-    // vertical bars band along x, horizontal bars band along y.
-    const alongBand = orientation === 'horizontal' ? point.y : point.x;
-    let category: string | null = null;
-    for (const dom of bandAdapter.ticks()) {
-      const pos = bandAdapter.scale(dom);
-      if (alongBand >= pos && alongBand <= pos + bandSize) {
-        category = dom;
-        break;
-      }
-    }
-    if (category === null) return null;
-
-    const recs = byCategory.get(category);
-    if (recs === undefined) return null;
-
-    const alongValue = orientation === 'horizontal' ? point.x : point.y;
-    for (const r of recs) {
-      const valuePx = valueAdapter.scale(r.value);
-      const lo = Math.min(valuePx, baseline);
-      const hi = Math.max(valuePx, baseline);
-      if (alongValue >= lo && alongValue <= hi) return r;
-    }
-    return null;
+  return ({ x, y }) => {
+    const index = rectangles.findIndex(
+      (r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height,
+    );
+    return records[index] ?? null;
   };
 }

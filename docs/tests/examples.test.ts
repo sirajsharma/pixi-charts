@@ -191,6 +191,7 @@ vi.mock('pixi.js', () => {
   }
 
   class MockApplication {
+    ['render'] = vi.fn();
     canvas = document.createElement('canvas');
     stage = new MockContainer();
     renderer = {
@@ -238,19 +239,25 @@ import { render, validateChartSpec, type ChartSpec } from 'pixi-charts';
 
 import { areaMultiSpec } from '../src/examples/area-multi';
 import { areaSingleSpec } from '../src/examples/area-single';
+import { horizontalRangeSpec } from '../src/examples/horizontal-range-bars';
 import { barHorizontalSpec } from '../src/examples/bar-horizontal';
 import { barVerticalSpec } from '../src/examples/bar-vertical';
+import { categoryLabelsSpec } from '../src/examples/category-labels';
 import { donutSpec } from '../src/examples/donut';
 import { gettingStartedBarSpec } from '../src/examples/getting-started-bar';
 import { gettingStartedSpec } from '../src/examples/getting-started-spec';
 import { heatmapDenseSpec } from '../src/examples/heatmap-dense';
 import { heatmapSparseSpec } from '../src/examples/heatmap-sparse';
+import { measurementSpec } from '../src/examples/measurement-tooltip';
 import { makeHeroSpec } from '../src/examples/hero-spec';
 import { lineMultiSpec } from '../src/examples/line-multi';
+import { lineGapsSpec } from '../src/examples/line-gaps';
 import { lineSingleSpec } from '../src/examples/line-single';
 import { pieSpec } from '../src/examples/pie';
 import { scatterCategoricalSpec } from '../src/examples/scatter-categorical';
+import { rangeSelectionSpec } from '../src/examples/range-selection';
 import { scatterContinuousSpec } from '../src/examples/scatter-continuous';
+import { scatterUtcSpec } from '../src/examples/scatter-utc';
 
 /**
  * Make a happy-dom element that reports a non-zero size. The chart's first
@@ -281,18 +288,24 @@ function makeContainer(width = 800, height = 600): HTMLElement {
 const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['gettingStartedSpec', gettingStartedSpec],
   ['gettingStartedBarSpec', gettingStartedBarSpec],
+  ['lineGapsSpec', lineGapsSpec],
   ['lineSingleSpec', lineSingleSpec],
   ['lineMultiSpec', lineMultiSpec],
   ['areaSingleSpec', areaSingleSpec],
   ['areaMultiSpec', areaMultiSpec],
+  ['categoryLabelsSpec', categoryLabelsSpec],
   ['barVerticalSpec', barVerticalSpec],
+  ['horizontalRangeSpec', horizontalRangeSpec],
   ['barHorizontalSpec', barHorizontalSpec],
   ['scatterCategoricalSpec', scatterCategoricalSpec],
+  ['rangeSelectionSpec', rangeSelectionSpec],
   ['scatterContinuousSpec', scatterContinuousSpec],
+  ['scatterUtcSpec', scatterUtcSpec],
   ['heatmapDenseSpec', heatmapDenseSpec],
   ['heatmapSparseSpec', heatmapSparseSpec],
   ['pieSpec', pieSpec],
   ['donutSpec', donutSpec],
+  ['measurementSpec', measurementSpec],
   ['makeHeroSpec(500)', makeHeroSpec(500)],
 ];
 

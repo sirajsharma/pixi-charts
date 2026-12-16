@@ -59,6 +59,7 @@ export interface PieSlice {
   startAngle: number;
   endAngle: number;
   datum: Record<string, unknown>;
+  index: number;
 }
 
 /** One legend entry: a distinct slice label and its swatch color. */
@@ -193,18 +194,6 @@ export class PieChart extends Chart {
   }
 
   /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher hands back a fully-rendered
-   * chart.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
-  }
-
-  /**
    * Destroy every owned primitive in addition to the base-class teardown.
    * Idempotent — each primitive is itself idempotent so a partial-init
    * failure stays safe.
@@ -261,7 +250,11 @@ export class PieChart extends Chart {
       this.plotContainer.addChild(this.hoverBorder);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -434,10 +427,11 @@ export class PieChart extends Chart {
       category: string;
       value: number;
       datum: Record<string, unknown>;
+      index: number;
       colorKey: string | null;
     }
     const pending: Pending[] = [];
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const value = toNumber(row[valueField]);
       if (value === null || value <= 0) {
         // A negative or zero slice has no visible angular extent. Skip so
@@ -450,6 +444,7 @@ export class PieChart extends Chart {
         category,
         value,
         datum: row,
+        index,
         colorKey: colorField === undefined ? null : stringifyKey(row[colorField]),
       });
     }
@@ -504,6 +499,7 @@ export class PieChart extends Chart {
         startAngle,
         endAngle,
         datum: p.datum,
+        index: p.index,
       });
       cursor = endAngle;
     });
@@ -628,15 +624,10 @@ export class PieChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.datum;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

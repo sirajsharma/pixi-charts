@@ -17,6 +17,7 @@ import { bandAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
+import { categoryLabels, fitBandLabel } from './_shared/categoryLabels.js';
 import { measureBandAxisMargin } from '../core/text.js';
 import { resolveTheme } from '../core/theme.js';
 import type { ChartSpec } from '../spec/ChartSpec.js';
@@ -53,6 +54,7 @@ export interface HeatmapCell {
   color: number;
   /** Original `data` row. */
   datum: Record<string, unknown>;
+  index: number;
 }
 
 export interface HeatmapChartOptions extends RenderOptions {
@@ -224,18 +226,6 @@ export class HeatmapChart extends Chart {
   }
 
   /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher hands back a fully-
-   * rendered chart.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
-  }
-
-  /**
    * Destroy every owned primitive plus the GPU-backed texture, in addition
    * to the base-class teardown. Idempotent.
    */
@@ -317,7 +307,11 @@ export class HeatmapChart extends Chart {
       this.plotContainer.addChild(this.hoverBorder);
     }
     if (this.tooltip === null && this.spec.options?.showTooltip !== false) {
-      this.tooltip = new Tooltip({ container: this.container }, this.renderTooltip);
+      this.tooltip = new Tooltip(
+        { container: this.container },
+        this.renderTooltip,
+        this.tooltipFormatter,
+      );
     }
   }
 
@@ -359,8 +353,9 @@ export class HeatmapChart extends Chart {
       yCat: string;
       value: number;
       datum: Record<string, unknown>;
+      index: number;
     }[] = [];
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const v = toNumber(row[valueField]);
       if (v === null) continue;
       const xCat = String(row[xField]);
@@ -373,7 +368,7 @@ export class HeatmapChart extends Chart {
         ySeen.add(yCat);
         yCategories.push(yCat);
       }
-      rawCells.push({ xCat, yCat, value: v, datum: row });
+      rawCells.push({ xCat, yCat, value: v, datum: row, index });
     }
 
     this.xCategories = xCategories;
@@ -416,9 +411,21 @@ export class HeatmapChart extends Chart {
     // Pre-measure both band axes' labels so the left margin fits the widest
     // y-category and the bottom margin fits the (rotated-or-not) x-category
     // labels.
+    const xLabel = categoryLabels(this.spec, this.spec.encoding.x);
+    const yLabel = categoryLabels(this.spec, this.spec.encoding.y);
     const labelStyle = { fontFamily: 'sans-serif', fontSize: 11 };
-    const yBandMargin = measureBandAxisMargin(yCategories, labelStyle, canvasW, 'cross-horizontal');
-    const xBandMargin = measureBandAxisMargin(xCategories, labelStyle, canvasH, 'cross-vertical');
+    const yBandMargin = measureBandAxisMargin(
+      yCategories.map(yLabel),
+      labelStyle,
+      canvasW,
+      'cross-horizontal',
+    );
+    const xBandMargin = measureBandAxisMargin(
+      xCategories.map(xLabel),
+      labelStyle,
+      canvasH,
+      'cross-vertical',
+    );
     margin.left = Math.max(margin.left, yBandMargin.margin);
     margin.bottom = Math.max(margin.bottom, xBandMargin.margin);
 
@@ -447,6 +454,7 @@ export class HeatmapChart extends Chart {
         value: raw.value,
         color,
         datum: raw.datum,
+        index: raw.index,
       };
       let row = cellMap.get(raw.xCat);
       if (row === undefined) {
@@ -478,14 +486,16 @@ export class HeatmapChart extends Chart {
       gridColor: themeColors.grid,
     };
     const yTruncated = yBandMargin.truncated;
-    const xTruncated = xBandMargin.truncated;
     const xAxisOpts = {
       scale: xAdapter,
       orientation: 'bottom' as const,
       length: plotWidth,
       showChrome,
       ...chromeColors,
-      ...(xTruncated !== null ? { tickFormat: (v: string): string => xTruncated.get(v) ?? v } : {}),
+      tickFormat: (key: string) =>
+        this.spec.encoding.x?.labelField === undefined
+          ? key
+          : fitBandLabel(xLabel(key), xScale.bandwidth()),
       ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
     };
     const yAxisOpts = {
@@ -494,7 +504,7 @@ export class HeatmapChart extends Chart {
       length: plotHeight,
       showChrome,
       ...chromeColors,
-      ...(yTruncated !== null ? { tickFormat: (v: string): string => yTruncated.get(v) ?? v } : {}),
+      tickFormat: (key: string) => yTruncated?.get(yLabel(key)) ?? yLabel(key),
       ...(yTitle !== undefined && yTitle !== '' ? { title: yTitle } : {}),
     };
 
@@ -653,15 +663,10 @@ export class HeatmapChart extends Chart {
     } else if (event.type === 'leave') {
       this.clearHoverDecoration();
       this.tooltip?.hide();
-    } else {
-      // Narrowed to ClickEvent — hover/leave handled above.
-      const datum = event.datum.datum;
-      this.emitClick({
-        datum,
-        index: this.spec.data.indexOf(datum),
-        position: { x: event.position.x, y: event.position.y },
-      });
+      this.clearHover();
+      return;
     }
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

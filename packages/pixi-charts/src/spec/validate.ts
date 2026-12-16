@@ -33,6 +33,8 @@ const themeColorsSchema = z
 const encodingFieldSchema = z.object({
   field: z.string(),
   type: fieldTypeSchema,
+  labelField: z.string().optional(),
+  utc: z.boolean().optional(),
 });
 
 const colorEncodingSchema = z.object({
@@ -43,6 +45,7 @@ const colorEncodingSchema = z.object({
 
 const chartEncodingSchema = z.object({
   x: encodingFieldSchema.optional(),
+  x2: z.object({ field: z.string() }).optional(),
   y: encodingFieldSchema.optional(),
   color: colorEncodingSchema.optional(),
   size: z.object({ field: z.string() }).optional(),
@@ -76,6 +79,7 @@ const chartOptionsSchema = z.object({
   title: z.string().optional(),
   showLegend: z.boolean().optional(),
   showTooltip: z.boolean().optional(),
+  xRangeSelection: z.boolean().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
   margin: marginSchema.optional(),
@@ -116,7 +120,15 @@ const AXIS_TITLE_WARN_LENGTH = 100;
  */
 export const chartSpecSchema: z.ZodType<ChartSpec> = z.object({
   type: chartTypeSchema,
-  data: z.array(z.record(z.unknown())).readonly(),
+  // Values in a datum are unrestricted. Validate the record itself without cloning it.
+  data: z
+    .array(
+      z.custom<Record<string, unknown>>(
+        (row) => z.getParsedType(row) === 'object',
+        'Expected a data row object',
+      ),
+    )
+    .readonly(),
   encoding: chartEncodingSchema,
   options: chartOptionsSchema.optional(),
   animation: animationOptionsSchema.optional(),
@@ -669,6 +681,10 @@ export function validateChartSpec(input: unknown): ChartSpec {
     }
   }
 
+  const rangeBar = spec.encoding.x2 !== undefined;
+  if (rangeBar && (spec.type !== 'bar' || spec.options?.orientation !== 'horizontal')) {
+    throw new ChartSpecValidationError('encoding.x2 requires a horizontal bar chart.');
+  }
   if (spec.type === 'line') requireXAndY(spec, 'line');
   if (spec.type === 'area') requireXAndY(spec, 'area');
   if (spec.type === 'bar') requireBarEncoding(spec);
@@ -683,14 +699,15 @@ export function validateChartSpec(input: unknown): ChartSpec {
   if (firstRow !== undefined) {
     const availableFields = Object.keys(firstRow);
     const referenced: string[] = [];
-    if (spec.encoding.x !== undefined) referenced.push(spec.encoding.x.field);
-    if (spec.encoding.y !== undefined) referenced.push(spec.encoding.y.field);
+    // Range rows may omit either endpoint or category. Only complete rows are drawn.
+    if (!rangeBar && spec.encoding.x !== undefined) referenced.push(spec.encoding.x.field);
+    if (!rangeBar && spec.encoding.y !== undefined) referenced.push(spec.encoding.y.field);
     if (spec.encoding.color !== undefined) referenced.push(spec.encoding.color.field);
     if (spec.encoding.size !== undefined) referenced.push(spec.encoding.size.field);
     if (spec.encoding.value !== undefined) referenced.push(spec.encoding.value.field);
 
     for (const field of referenced) {
-      if (!availableFields.includes(field)) {
+      if (!availableFields.includes(field) && !(rangeBar && spec.data.some((r) => field in r))) {
         throw new ChartSpecValidationError(
           `ChartSpec encoding references field "${field}", but data rows do not contain it. ` +
             `Available fields in the first row: ${availableFields.map((f) => `"${f}"`).join(', ')}. ` +

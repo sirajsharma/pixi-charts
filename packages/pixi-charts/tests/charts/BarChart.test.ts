@@ -131,6 +131,7 @@ vi.mock('pixi.js', () => {
   }
 
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas: HTMLCanvasElement = document.createElement('canvas');
     stage: MockContainer = new MockContainer();
@@ -179,6 +180,8 @@ vi.mock('pixi.js', () => {
 
 import { Application, Graphics, Sprite, Text } from 'pixi.js';
 
+import { render as renderChart } from '../../src/spec/render.js';
+import { validateChartSpec } from '../../src/spec/validate.js';
 import { BarChart, buildBarHitTester, type BarRecord } from '../../src/charts/BarChart.js';
 import { bandAdapter, linearAdapter } from '../../src/core/ScaleAdapter.js';
 import type { ChartSpec } from '../../src/spec/ChartSpec.js';
@@ -413,8 +416,8 @@ describe('BarChart — baseline projection', () => {
 
 describe('buildBarHitTester', () => {
   const records: BarRecord[] = [
-    { category: 'A', value: 10, datum: { name: 'A', count: 10 }, color: 1 },
-    { category: 'B', value: 30, datum: { name: 'B', count: 30 }, color: 2 },
+    { category: 'A', value: 10, index: 0, datum: { name: 'A', count: 10 }, color: 1 },
+    { category: 'B', value: 30, index: 1, datum: { name: 'B', count: 30 }, color: 2 },
   ];
 
   it('vertical: a point inside a bar returns its record; outside returns null', () => {
@@ -587,6 +590,57 @@ describe('BarChart — tooltip & interaction', () => {
     chart.destroy();
   });
 
+  it('reports original rows via public render and displays formatted text literally', async () => {
+    const container = makeContainer();
+    const row = { name: 'A', count: 1.2, reading: '1.200' };
+    const formatTooltip = vi.fn(
+      (datum: Record<string, unknown>) => `<b>${String(datum.reading)}</b>`,
+    );
+    const chart = await renderChart(makeSpec({ data: [row] }), container, { formatTooltip });
+    const hover = vi.fn();
+    const click = vi.fn();
+    chart.on('hover', hover);
+    chart.on('click', click);
+    for (const kind of ['pointermove', 'pointerdown', 'pointerup']) {
+      fireOnInteractionSprite(kind, makePointerEvent({ x: 360, y: 400 }));
+    }
+    expect(click.mock.calls[0]![0].datum).toBe(row);
+    expect(hover.mock.calls[0]![0]).toEqual(click.mock.calls[0]![0]);
+    expect(hover.mock.calls[0]![0].datum).toBe(row);
+    expect(formatTooltip.mock.calls[0]![0]).toBe(row);
+    const tip = container.querySelector('div')!;
+    expect(tip.textContent).toBe('<b>1.200</b>');
+    expect(tip.children).toHaveLength(0);
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 361, y: 399 }));
+    expect(hover.mock.calls[1]![0].position).toEqual({ x: 361, y: 399 });
+    expect(formatTooltip).toHaveBeenCalledTimes(1);
+    const next = { ...row, reading: '1.20' };
+    chart.update([next]);
+    expect(hover).toHaveBeenLastCalledWith(null);
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 360, y: 400 }));
+    expect(hover.mock.lastCall![0].datum).toBe(next);
+    chart.off('hover', hover);
+    fireOnInteractionSprite('pointerleave', makePointerEvent({ x: 360, y: 400 }));
+    expect(hover).toHaveBeenCalledTimes(4);
+    chart.destroy();
+  });
+
+  it('gives renderTooltip precedence over formatTooltip', async () => {
+    const container = makeContainer();
+    const formatTooltip = vi.fn(() => 'unused');
+    const chart = new BarChart({
+      container,
+      spec: makeSpec(),
+      renderTooltip: () => '<b>custom</b>',
+      formatTooltip,
+    });
+    await chart.init();
+    fireOnInteractionSprite('pointermove', makePointerEvent({ x: 120, y: 400 }));
+    expect(container.querySelector('b')?.textContent).toBe('custom');
+    expect(formatTooltip).not.toHaveBeenCalled();
+    chart.destroy();
+  });
+
   it('does NOT create a tooltip when showTooltip: false', async () => {
     const container = makeContainer();
     const renderTooltip = vi.fn(() => 'custom');
@@ -623,6 +677,39 @@ describe('BarChart — click events', () => {
     for (const h of downHandlers!) h(event);
     for (const h of upHandlers!) h(event);
   }
+
+  it.each(['vertical', 'horizontal'] as const)(
+    'keeps duplicate display labels distinct on %s bars',
+    async (orientation) => {
+      const data = [
+        { id: 'sensor-a', room: 'Lobby', n: 3 },
+        { id: 'sensor-b', room: 'Lobby', n: 2 },
+      ];
+      const category = { field: 'id', type: 'categorical' as const, labelField: 'room' };
+      const value = { field: 'n', type: 'quantitative' as const };
+      const spec = makeSpec({
+        data,
+        encoding:
+          orientation === 'vertical' ? { x: category, y: value } : { x: value, y: category },
+        options: { orientation },
+      });
+      const chart = new BarChart({ container: makeContainer(), spec });
+      await chart.init();
+      expect(MockText.instances.filter((t) => !t.destroyed && t.text === 'Lobby')).toHaveLength(2);
+      const rects = barsGfx().rectCalls;
+      const click = vi.fn();
+      chart.on('click', click);
+      rects.forEach((r, i) => {
+        fireDownUp(0, r.x + r.w / 2, r.y + r.h / 2);
+        expect(click.mock.lastCall?.[0].datum).toBe(data[i]);
+        expect(click.mock.lastCall?.[0].index).toBe(i);
+      });
+      chart.update([data[0]!, { ...data[1], room: 'Annex' }]);
+      expect(barsGfx().rectCalls).toEqual(rects);
+      expect(MockText.instances.some((t) => !t.destroyed && t.text === 'Annex')).toBe(true);
+      chart.destroy();
+    },
+  );
 
   it('fires the registered click handler with the BarRecord datum, index, and position', async () => {
     const container = makeContainer();
@@ -1117,5 +1204,87 @@ describe('BarChart — long band-axis labels (horizontal)', () => {
     expect(rendered.some((t) => t.endsWith('…'))).toBe(false);
 
     chart.destroy();
+  });
+});
+
+describe('horizontal range bars', () => {
+  const encoding = {
+    x: { field: 'start', type: 'quantitative' as const },
+    x2: { field: 'end' },
+    y: { field: 'name', type: 'categorical' as const },
+  };
+
+  it('omits incomplete intervals and draws, picks and updates both ends of each complete interval', async () => {
+    const data = [
+      { name: 'missing start', end: 500 },
+      { name: 'A', start: -4, end: 2 },
+      { name: 'B', start: 7, end: 11 },
+      { name: 'C', start: 5, end: 5 },
+      { name: 'reverse', start: 8, end: 3 },
+      { name: 'missing end', start: -1000 },
+      { name: 'invalid', start: 10, end: 'n/a' },
+    ];
+    const spec = validateChartSpec(
+      makeSpec({ data, encoding, options: { orientation: 'horizontal' } }),
+    );
+    const container = makeContainer();
+    const chart = new BarChart({ spec, container });
+    await chart.init();
+    const scale = scaleLinear().domain([-4, 11]).nice().range([0, PLOT_W]);
+    const rects = barsGfx().rectCalls;
+    expect(rects).toHaveLength(4);
+    const click = vi.fn();
+    chart.on('click', click);
+    rects.forEach((r, i) => {
+      const row = data[i + 1]!;
+      const lo = Math.min(Number(row.start), Number(row.end));
+      const hi = Math.max(Number(row.start), Number(row.end));
+      expect(r.x).toBeCloseTo(scale(lo) - (lo === hi ? 1 : 0));
+      expect(r.w).toBeCloseTo(lo === hi ? 2 : scale(hi) - scale(lo));
+      const e = makePointerEvent({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+      fireOnInteractionSprite('pointermove', e);
+      fireOnInteractionSprite('pointerdown', e);
+      fireOnInteractionSprite('pointerup', e);
+      expect(click.mock.lastCall?.[0].datum).toBe(spec.data[i + 1]);
+      expect(click.mock.lastCall?.[0].index).toBe(i + 1);
+      if (row.name === 'reverse') expect(container.textContent).toContain('start: 8 • end: 3');
+    });
+    const equal = rects[2]!;
+    const outside = makePointerEvent({ x: equal.x - 0.1, y: equal.y + equal.h / 2 });
+    fireOnInteractionSprite('pointerdown', outside);
+    fireOnInteractionSprite('pointerup', outside);
+    expect(click).toHaveBeenCalledTimes(4);
+    // Keep the other bars to anchor the new domain at the same endpoints.
+    chart.update(data.map((row) => (row.name === 'reverse' ? { ...row, start: 1, end: 4 } : row)));
+    expect(rects[3]!.x).toBeCloseTo(scale(3));
+    expect(barsGfx().rectCalls[3]!.x).toBeCloseTo(scale(1));
+    expect(barsGfx().rectCalls[3]!.w).toBeCloseTo(scale(4) - scale(1));
+    chart.destroy();
+  });
+
+  it('uses both endpoints for an all-positive domain and includes the full equal mark at the edge', async () => {
+    const chart = new BarChart({
+      spec: makeSpec({
+        encoding,
+        options: { orientation: 'horizontal' },
+        data: [
+          { name: 'A', start: 3, end: 5 },
+          { name: 'B', start: 5, end: 5 },
+        ],
+      }),
+      container: makeContainer(),
+    });
+    await chart.init();
+    const [a, b] = barsGfx().rectCalls;
+    expect(a!.x).toBe(0);
+    expect(a!.w).toBe(PLOT_W);
+    expect(b!.x).toBe(PLOT_W - 2);
+    expect(b!.w).toBe(2);
+    chart.destroy();
+  });
+
+  it('rejects x2 on other chart types and orientations', () => {
+    expect(() => validateChartSpec(makeSpec({ encoding }))).toThrow(/x2.*horizontal/);
+    expect(() => validateChartSpec(makeSpec({ type: 'line', encoding }))).toThrow(/x2.*horizontal/);
   });
 });

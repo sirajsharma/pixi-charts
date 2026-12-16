@@ -153,6 +153,7 @@ vi.mock('pixi.js', () => {
   }
 
   class MockApplication {
+    render = vi.fn();
     static instances: MockApplication[] = [];
     canvas: HTMLCanvasElement = document.createElement('canvas');
     stage: MockContainer = new MockContainer();
@@ -589,6 +590,7 @@ describe('buildPieHitTester', () => {
     color: 0xff0000,
     startAngle: ((start % TWO_PI) + TWO_PI) % TWO_PI,
     endAngle: ((end % TWO_PI) + TWO_PI) % TWO_PI,
+    index: idx,
     datum: { idx },
   });
   const slices: PieSlice[] = [
@@ -677,6 +679,7 @@ describe('PieChart — single-slice full disc', () => {
   it('hit-test returns the only slice for any in-disc point', () => {
     const single: PieSlice[] = [
       {
+        index: 0,
         category: 'only',
         value: 1,
         percent: 1,
@@ -947,6 +950,27 @@ describe('PieChart — click events', () => {
     expect(payload.index).toBe(0);
     expect(payload.position).toEqual(HIT_RIGHT);
     expect(payload.series).toBeUndefined();
+    chart.destroy();
+  });
+
+  it('reports the selected occurrence when the same row supplies two slices', async () => {
+    const row = { browser: 'A', share: 50 };
+    const chart = new PieChart({
+      container: makeContainer(),
+      spec: { ...clickSpec(), data: [row, row] },
+    });
+    await chart.init();
+    const hover = vi.fn();
+    const click = vi.fn();
+    chart.on('hover', hover);
+    chart.on('click', click);
+    const left = { x: 250, y: 284 };
+    fireOnInteractionSprite('pointermove', makePointerEvent(left));
+    fireClick(left);
+    for (const handler of [hover, click]) {
+      expect(handler.mock.calls[0]?.[0].index).toBe(1);
+      expect(handler.mock.calls[0]?.[0].datum).toBe(row);
+    }
     chart.destroy();
   });
 

@@ -1,11 +1,15 @@
 import { Application } from 'pixi.js';
 
+import type { InteractionLayer } from './InteractionLayer.js';
+import type { ScaleAdapter } from './ScaleAdapter.js';
 import type { TooltipRenderer } from './Tooltip.js';
 
 /** Application callbacks passed alongside a serializable chart spec. */
 export interface RenderOptions {
   /** Custom hover content. Strings are trusted HTML. */
   renderTooltip?: TooltipRenderer;
+  /** Plain-text hover content. A supplied renderTooltip takes precedence. */
+  formatTooltip?: (row: Record<string, unknown>) => string;
 }
 
 /**
@@ -39,10 +43,17 @@ export interface UpdateOptions {
 
 /**
  * Event types the public {@link Chart.on} / {@link Chart.off} API accepts.
- * Currently only `'click'`. Kept as a string-literal union so additional
- * events (e.g. `'hover'`) can be added without breaking the API shape.
  */
-export type ChartEventType = 'click';
+export type ChartEventType = keyof ChartEvents;
+
+/** Ordered x-domain endpoints selected on a numeric or temporal axis. */
+export type ChartRangeSelectEvent = { start: number; end: number } | { start: Date; end: Date };
+
+interface ChartEvents {
+  click: ChartClickEvent;
+  hover: ChartClickEvent | null;
+  rangeSelect: ChartRangeSelectEvent;
+}
 
 /**
  * Payload fired to handlers registered via {@link Chart.on}`('click', ...)`.
@@ -59,9 +70,7 @@ export interface ChartClickEvent {
    */
   datum: Record<string, unknown>;
   /**
-   * Index of {@link datum} in the chart's current `data` array, or `-1`
-   * if it could not be located (e.g. the data was replaced between the
-   * hit-test and event emission — should not happen in practice).
+   * Source index of this observation in the chart's current `data` array.
    */
   index: number;
   /**
@@ -78,8 +87,8 @@ export interface ChartClickEvent {
   series?: string;
 }
 
-/** Handler signature for {@link Chart.on}`('click', handler)`. */
-export type ChartEventHandler = (event: ChartClickEvent) => void;
+/** Handler for a chart event. Defaults to the click payload for existing callers. */
+export type ChartEventHandler<K extends ChartEventType = 'click'> = (event: ChartEvents[K]) => void;
 
 /**
  * Abstract base class for every chart in `pixi-charts`.
@@ -127,6 +136,8 @@ export type ChartEventHandler = (event: ChartClickEvent) => void;
 export abstract class Chart {
   protected app: Application | null = null;
   protected readonly renderTooltip: TooltipRenderer | undefined;
+  protected readonly tooltipFormatter: RenderOptions['formatTooltip'];
+  private hovered = false;
   protected readonly container: HTMLElement;
 
   private readonly initialWidth: number | undefined;
@@ -135,11 +146,11 @@ export abstract class Chart {
   private resizeObserver: ResizeObserver | null = null;
   private activeTweens: (() => void)[] = [];
 
-  /**
-   * Click handlers registered via {@link on}. Cleared on {@link destroy}.
-   * @internal
-   */
-  private clickHandlers = new Set<ChartEventHandler>();
+  private readonly handlers: { [K in ChartEventType]: Set<ChartEventHandler<K>> } = {
+    click: new Set(),
+    hover: new Set(),
+    rangeSelect: new Set(),
+  };
 
   /**
    * Carries {@link UpdateOptions} from {@link update} into the next
@@ -151,12 +162,15 @@ export abstract class Chart {
    */
   private pendingUpdateOptions: UpdateOptions | undefined;
 
+  private ready: Promise<void> | undefined;
+  private abortInit: (() => void) | undefined;
   private _initialized = false;
   private _destroyed = false;
 
   constructor(opts: ChartOptions) {
     this.container = opts.container;
     this.renderTooltip = opts.renderTooltip;
+    this.tooltipFormatter = opts.formatTooltip;
     this.initialWidth = opts.width;
     this.initialHeight = opts.height;
   }
@@ -172,40 +186,70 @@ export abstract class Chart {
   }
 
   /**
-   * Creates the PIXI Application, attaches its canvas to the container, and
-   * starts observing the container for size changes.
-   *
-   * PIXI v8 requires `await app.init(...)` — this is why initialisation is
-   * separate from construction. After this resolves, {@link render} may be
-   * called by the subclass (or by the user).
-   *
-   * Calling `init()` more than once is a no-op.
+   * Attaches the Pixi canvas and resolves after the first frame has been drawn.
+   * With enter animation enabled, this is the initial animation frame. Set
+   * `animation.enter: false` to await final geometry. All calls share the
+   * same result. Destroying the chart before drawing rejects with AbortError.
    */
-  async init(): Promise<void> {
-    if (this._initialized || this._destroyed) return;
+  init(): Promise<void> {
+    this.ready ??= new Promise<void>((resolve, reject) => {
+      this.abortInit = () => {
+        reject(new DOMException('Chart was destroyed before drawing', 'AbortError'));
+      };
+      if (this._destroyed) {
+        this.abortInit();
+        this.abortInit = undefined;
+        return;
+      }
+      this.initialize().then(resolve, reject);
+    });
+    return this.ready;
+  }
 
+  private async initialize(): Promise<void> {
     const width = this.initialWidth ?? this.container.clientWidth;
     const height = this.initialHeight ?? this.container.clientHeight;
 
     const app = new Application();
-    await app.init({
-      width,
-      height,
-      antialias: true,
-      autoDensity: true,
-      resolution: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
-      backgroundAlpha: 0,
-    });
-    this.app = app;
+    try {
+      await app.init({
+        width,
+        height,
+        antialias: true,
+        autoDensity: true,
+        resolution: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        backgroundAlpha: 0,
+      });
+      if (this._destroyed) {
+        app.destroy({ removeView: true }, { children: true, texture: false });
+        return;
+      }
+      this.app = app;
 
-    this.container.appendChild(app.canvas);
+      this.container.appendChild(app.canvas);
 
-    this.resizeObserver = new ResizeObserver(() => {
-      this.handleResize();
-    });
-    this.resizeObserver.observe(this.container);
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.container);
 
-    this._initialized = true;
+      this.render();
+      if (this.destroyed) return;
+      app.render();
+      this._initialized = true;
+    } catch (error) {
+      this.abortInit = undefined;
+      // Pixi can reject before allocating a renderer.
+      if ('renderer' in app) this.app = app;
+      try {
+        this.destroy();
+      } catch (cleanupError) {
+        console.error('pixi-charts: failed to release chart resources', cleanupError);
+      }
+      throw error;
+    } finally {
+      this.abortInit = undefined;
+    }
   }
 
   /**
@@ -239,11 +283,8 @@ export abstract class Chart {
    * Register a handler for a chart event. Returns an unsubscribe function;
    * calling it (or {@link off}) removes the handler.
    *
-   * Currently only `'click'` is supported. Handlers receive a
-   * {@link ChartClickEvent} describing the clicked datum, its index, the
-   * plot-area-local pixel position, and (for multi-series charts) the
-   * series name. The library reports the click; what it means is up to
-   * the consumer — pair with {@link update} to build drilldown.
+   * Hover handlers receive the click payload on movement and null when the hit ends.
+   * Range selection handlers receive the ordered domain endpoints of a completed drag.
    *
    * Handlers are cleared automatically on {@link destroy}.
    *
@@ -255,41 +296,76 @@ export abstract class Chart {
    * // later: off();   //  or:  chart.off('click', handler);
    * ```
    */
-  on(_event: 'click', handler: ChartEventHandler): () => void {
-    this.clickHandlers.add(handler);
+  on<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): () => void {
+    this.handlers[event].add(handler);
     return () => {
-      this.clickHandlers.delete(handler);
+      this.off(event, handler);
     };
   }
 
-  /**
-   * Remove a previously registered click handler. No-op if the handler
-   * wasn't registered, or after {@link destroy}.
-   */
-  off(_event: 'click', handler: ChartEventHandler): void {
-    this.clickHandlers.delete(handler);
+  /** Remove a previously registered event handler. */
+  off<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): void {
+    this.handlers[event].delete(handler);
   }
 
-  /**
-   * Invoke every registered click handler with the given event. Each
-   * handler is invoked in a try/catch so one throwing handler does not
-   * block the others (errors are logged via `console.error`).
-   *
-   * Subclasses call this from their {@link import('./InteractionLayer.js').InteractionLayer} `onEvent`
-   * handler when the layer emits a `click`.
-   *
-   * @internal
-   */
-  protected emitClick(event: ChartClickEvent): void {
+  /** Notify event subscribers, isolating errors in individual handlers. */
+  protected emitEvent<K extends ChartEventType>(type: K, event: ChartEvents[K]): void {
     if (this._destroyed) return;
-    for (const handler of this.clickHandlers) {
+    for (const handler of this.handlers[type]) {
       try {
         handler(event);
       } catch (err) {
-        // Surface handler errors without breaking other handlers.
-        console.error('pixi-charts: click handler threw', err);
+        console.error(`pixi-charts: ${type} handler threw`, err);
       }
     }
+  }
+
+  /** Notify click subscribers. */
+  protected emitClick(event: ChartClickEvent): void {
+    this.emitEvent('click', event);
+  }
+
+  /** Publish the datum used by both pointer interactions. */
+  protected emitDatum(
+    type: 'click' | 'hover',
+    index: number,
+    datum: Record<string, unknown>,
+    position: ChartClickEvent['position'],
+    series?: string,
+  ): void {
+    if (type === 'hover') this.hovered = true;
+    if (this.handlers[type].size === 0) return;
+    this.emitEvent(type, {
+      datum,
+      index,
+      position,
+      ...(series ? { series } : {}),
+    });
+  }
+
+  /** Invalidate the public hover when the pointer leaves or the scene is redrawn. */
+  protected clearHover(): void {
+    if (!this.hovered) return;
+    this.hovered = false;
+    this.emitEvent('hover', null);
+  }
+
+  /** Bind drag endpoints to the current continuous x scale after layout. */
+  protected bindXRange<D, T extends number | string | Date>(
+    layer: InteractionLayer<D> | null,
+    scale: ScaleAdapter<T>,
+  ): void {
+    const invert = scale.invert?.bind(scale);
+    if (!invert) return;
+    layer?.setRangeSelection((left, right) => {
+      const start = invert(left);
+      const end = invert(right);
+      if (typeof start === 'number' && typeof end === 'number') {
+        this.emitEvent('rangeSelect', { start, end });
+      } else if (start instanceof Date && end instanceof Date) {
+        this.emitEvent('rangeSelect', { start, end });
+      }
+    });
   }
 
   /**
@@ -298,8 +374,7 @@ export abstract class Chart {
    * - {@link update} after the data has been swapped, with
    *   {@link UpdateOptions} forwarded through {@link pendingUpdateOptions}.
    * - The {@link ResizeObserver} callback when the container resizes.
-   * - The subclass's own `init()` after `super.init()` resolves, to draw
-   *   the first frame.
+   * - Initial scene construction before the first Pixi frame.
    *
    * Funnelling every redraw through one method keeps the
    * `cancelAllTweens()` ordering, the destroyed/app guards, and the
@@ -313,6 +388,7 @@ export abstract class Chart {
     const options = this.pendingUpdateOptions;
     this.pendingUpdateOptions = undefined;
 
+    this.clearHover();
     this.onBeforeUpdate();
     this.ensureSetup();
     this.redrawData(options);
@@ -404,9 +480,11 @@ export abstract class Chart {
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
+    this.abortInit?.();
+    this.abortInit = undefined;
 
     this.cancelAllTweens();
-    this.clickHandlers.clear();
+    for (const handlers of Object.values(this.handlers)) handlers.clear();
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

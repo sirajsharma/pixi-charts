@@ -1,8 +1,9 @@
 import { extent, max as d3max, min as d3min } from 'd3-array';
 import { format as d3format } from 'd3-format';
-import { scaleBand, scaleLinear, scaleTime } from 'd3-scale';
-import { timeFormat } from 'd3-time-format';
+import { scaleBand, scaleLinear, scaleTime, scaleUtc } from 'd3-scale';
+import { timeFormat, utcFormat } from 'd3-time-format';
 
+import { categoryLabels, fitBandLabel } from './categoryLabels.js';
 import { Axis, type AxisOptions } from '../../core/Axis.js';
 import { getCategoricalColor, type CategoricalSchemeName } from '../../core/ColorScheme.js';
 import type { HitTester, Point } from '../../core/InteractionLayer.js';
@@ -14,7 +15,7 @@ import {
   type ScaleAdapter,
 } from '../../core/ScaleAdapter.js';
 import type { ChartSpec, FieldType } from '../../spec/ChartSpec.js';
-import { lttb, type DataPoint } from '../../utils/lttb.js';
+import { lttb } from '../../utils/lttb.js';
 
 /**
  * Internal module: logic shared between `LineChart`, `AreaChart`, and any
@@ -70,15 +71,24 @@ export interface CartesianPoint {
   y: number;
   /** Original row, preserved for tooltips and click datum. */
   datum: Record<string, unknown>;
+  index: number;
 }
+
+type CartesianGap = Omit<CartesianPoint, 'y'> & { y: null };
+type CartesianSample = CartesianPoint | CartesianGap;
 
 /** A named series (one line or one filled area). */
 export interface CartesianSeries {
   name: string;
   color: number;
-  points: CartesianPoint[];
+  points: CartesianSample[];
   /** Whether this series was downsampled via LTTB. */
   downsampled: boolean;
+}
+
+export interface DrawableCartesianSeries extends CartesianSeries {
+  /** Contiguous observations, separated by explicit null samples. */
+  runs: CartesianPoint[][];
 }
 
 /** Hit-test result carried out of the InteractionLayer to the tooltip. */
@@ -164,7 +174,7 @@ export function buildCartesianSetup(
  * count (and therefore whether a legend is needed) before knowing the final
  * plot dimensions — relevant because the legend reduces plot width.
  */
-export function buildCartesianSeries(spec: ChartSpec): CartesianSeries[] {
+export function buildCartesianSeries(spec: ChartSpec): DrawableCartesianSeries[] {
   return buildSeries(spec);
 }
 
@@ -181,8 +191,7 @@ export function buildCartesianScales(
   plotHeight: number,
   axisOpts: CartesianAxisOptions = {},
 ): CartesianSetup {
-  const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxis } = buildXAxis(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxis } = buildXAxis(series, spec, plotWidth, axisOpts);
   const { yAdapter, yAxis } = buildYAxis(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxis, yAxis, plotWidth, plotHeight };
 }
@@ -219,14 +228,13 @@ export function buildCartesianAxisPrep(
   plotHeight: number,
   axisOpts: CartesianAxisOptions = {},
 ): CartesianAxisPrep {
-  const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, spec, plotWidth, axisOpts);
   const { yAdapter, yAxisOpts } = buildYAxisOpts(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxisOpts, yAxisOpts, plotWidth, plotHeight };
 }
 
 /** Convert raw spec data into typed, grouped, sorted, downsampled series. */
-function buildSeries(spec: ChartSpec): CartesianSeries[] {
+function buildSeries(spec: ChartSpec): DrawableCartesianSeries[] {
   const xField = spec.encoding.x?.field ?? '';
   const yField = spec.encoding.y?.field ?? '';
   const xType = spec.encoding.x?.type ?? 'quantitative';
@@ -235,44 +243,42 @@ function buildSeries(spec: ChartSpec): CartesianSeries[] {
   const scheme =
     (spec.encoding.color?.scheme as CategoricalSchemeName | undefined) ?? DEFAULT_COLOR_SCHEME;
 
-  const transform = (row: Record<string, unknown>, bandIndex: number): CartesianPoint | null => {
+  const transform = (row: Record<string, unknown>, index: number): CartesianSample | null => {
     const yRaw = row[yField];
     const y = toNumber(yRaw);
-    if (y === null) return null;
+    if (y === null && yRaw !== null) return null;
 
     const xRaw = row[xField];
     let xVal: XValue;
     let xNum: number;
     if (xType === 'temporal') {
-      const d = toDate(xRaw);
+      const d = toDate(xRaw, spec.encoding.x?.utc);
       if (d === null) return null;
       xVal = d;
       xNum = d.getTime();
     } else if (xType === 'categorical') {
       xVal = String(xRaw);
-      xNum = bandIndex;
+      xNum = index;
     } else {
       const n = toNumber(xRaw);
       if (n === null) return null;
       xVal = n;
       xNum = n;
     }
-    return { xRaw: xVal, xNum, y, datum: row };
+    return { xRaw: xVal, xNum, y, datum: row, index };
   };
 
-  const grouped = new Map<string, Record<string, unknown>[]>();
-  if (colorField !== undefined) {
-    for (const row of spec.data) {
-      const key = stringifyKey(row[colorField]);
-      let arr = grouped.get(key);
-      if (arr === undefined) {
-        arr = [];
-        grouped.set(key, arr);
-      }
-      arr.push(row);
+  const grouped = new Map<string, CartesianSample[]>();
+  if (colorField === undefined) grouped.set('', []);
+  for (const [index, row] of spec.data.entries()) {
+    const key = colorField === undefined ? '' : stringifyKey(row[colorField]);
+    let group = grouped.get(key);
+    if (group === undefined) {
+      group = [];
+      grouped.set(key, group);
     }
-  } else {
-    grouped.set('', spec.data.slice());
+    const sample = transform(row, index);
+    if (sample !== null) group.push(sample);
   }
 
   // Sort alphabetically so the legend and color assignment are deterministic
@@ -291,39 +297,50 @@ function buildSeries(spec: ChartSpec): CartesianSeries[] {
     );
   }
 
-  const out: CartesianSeries[] = [];
+  const out: DrawableCartesianSeries[] = [];
   seriesNames.forEach((name, seriesIdx) => {
-    const rows = grouped.get(name) ?? [];
-    let points: CartesianPoint[] = [];
-    rows.forEach((row, i) => {
-      const sp = transform(row, i);
-      if (sp !== null) points.push(sp);
-    });
+    const samples = grouped.get(name) ?? [];
     // Sort points by xNum so the line/area is drawn in order regardless of
     // the input ordering. Stable enough across categorical/quantitative/
     // temporal because xNum is a single numeric per point.
-    points.sort((a, b) => a.xNum - b.xNum);
+    samples.sort((a, b) => a.xNum - b.xNum);
 
     let downsampled = false;
-    if (points.length > DOWNSAMPLE_THRESHOLD) {
-      const reduced = lttb(
-        points.map<DataPoint>((p) => ({ x: p.xNum, y: p.y })),
-        DOWNSAMPLE_TARGET,
-      );
-      // Re-pair the LTTB output back to CartesianPoints by xNum lookup.
-      const byXNum = new Map(points.map((p) => [p.xNum, p]));
-      points = reduced
-        .map((d) => byXNum.get(d.x))
-        .filter((p): p is CartesianPoint => p !== undefined);
-      downsampled = true;
+    const points: CartesianSample[] = [];
+    const runs: CartesianPoint[][] = [];
+    let run: CartesianPoint[] = [];
+    const flush = (): void => {
+      if (run.length === 0) return;
+      if (samples.length > DOWNSAMPLE_THRESHOLD) {
+        const target = Math.max(3, Math.round((DOWNSAMPLE_TARGET * run.length) / samples.length));
+        if (run.length > target) {
+          run = lttb(
+            run.map((p) => ({ x: p.xNum, y: p.y, point: p })),
+            target,
+          ).map((p) => p.point);
+          downsampled = true;
+        }
+      }
+      runs.push(run);
+      for (const point of run) points.push(point);
+      run = [];
+    };
+    for (const sample of samples) {
+      if (sample.y === null) {
+        flush();
+        points.push(sample);
+      } else {
+        run.push(sample);
+      }
     }
+    flush();
 
     const color =
       seriesNames.length > 1
         ? getCategoricalColor(scheme, seriesIdx)
         : getCategoricalColor(scheme, 0);
 
-    out.push({ name, color, points, downsampled });
+    out.push({ name, color, points, runs, downsampled });
   });
 
   return out;
@@ -352,26 +369,27 @@ function axisColorOpts(axisOpts: CartesianAxisOptions): {
  */
 function buildXAxisOpts(
   series: readonly CartesianSeries[],
-  xType: FieldType,
+  spec: ChartSpec,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
 ): { xAdapter: ScaleAdapter<XValue>; xAxisOpts: AxisOptions<XValue> } {
   const showChrome = axisOpts.showAxes ?? true;
   const title = axisOpts.xTitle;
   const colorOpts = axisColorOpts(axisOpts);
+  const xType = spec.encoding.x?.type ?? 'quantitative';
 
   if (xType === 'temporal') {
     const dates = series.flatMap((s) => s.points.map((p) => p.xRaw as Date));
-    const [a, b] = extent(dates) as [Date | undefined, Date | undefined];
-    const scale = scaleTime()
-      .domain([a ?? new Date(0), b ?? new Date(1)])
-      .range([0, plotWidth]);
-    const adapter = timeAdapter(scale) as unknown as ScaleAdapter<XValue>;
+    const adapter = temporalAdapter(
+      dates,
+      [0, plotWidth],
+      spec.encoding.x?.utc,
+    ) as ScaleAdapter<XValue>;
     const opts: AxisOptions<XValue> = {
       scale: adapter,
       orientation: 'bottom',
       length: plotWidth,
-      tickFormat: (v) => timeFormat('%b %d')(v as Date),
+      tickFormat: adapter.tickFormat(undefined, '%b %d'),
       showChrome,
       ...colorOpts,
       ...(title !== undefined ? { title } : {}),
@@ -391,11 +409,15 @@ function buildXAxisOpts(
       }
     }
     const scale = scaleBand().domain(domain).range([0, plotWidth]).padding(0);
+    const label = categoryLabels(spec, spec.encoding.x);
     const adapter = bandAdapter(scale) as unknown as ScaleAdapter<XValue>;
     const opts: AxisOptions<XValue> = {
       scale: adapter,
       orientation: 'bottom',
       length: plotWidth,
+      ...(spec.encoding.x?.labelField !== undefined
+        ? { tickFormat: (v: XValue) => fitBandLabel(label(String(v)), scale.bandwidth()) }
+        : {}),
       showChrome,
       ...colorOpts,
       ...(title !== undefined ? { title } : {}),
@@ -425,11 +447,11 @@ function buildXAxisOpts(
  * with `new Axis(...)` for callers that want a constructed primitive. */
 function buildXAxis(
   series: readonly CartesianSeries[],
-  xType: FieldType,
+  spec: ChartSpec,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
 ): { xAdapter: ScaleAdapter<XValue>; xAxis: Axis<XValue> } {
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, spec, plotWidth, axisOpts);
   return { xAdapter, xAxis: new Axis<XValue>(xAxisOpts) };
 }
 
@@ -445,7 +467,7 @@ function buildYAxisOpts(
   plotHeight: number,
   axisOpts: CartesianAxisOptions,
 ): { yAdapter: ScaleAdapter<number>; yAxisOpts: AxisOptions<number> } {
-  const ys = series.flatMap((s) => s.points.map((p) => p.y));
+  const ys = series.flatMap((s) => s.points.map((p) => p.y).filter((y): y is number => y !== null));
   const minY = d3min(ys) ?? 0;
   const maxY = d3max(ys) ?? 1;
   const domain: [number, number] = minY >= 0 ? [0, maxY] : [minY, maxY];
@@ -504,7 +526,11 @@ export function buildCartesianHitTester(
       let bandX: string | null = null;
       for (const dom of xAdapter.ticks()) {
         const px = xAdapter.scale(dom);
-        if (point.x >= px && point.x <= px + bandwidth) {
+        if (
+          point.x >= px &&
+          (point.x < px + bandwidth ||
+            (point.x === xAdapter.range()[1] && point.x === px + bandwidth))
+        ) {
           bandX = dom as string;
           break;
         }
@@ -515,7 +541,7 @@ export function buildCartesianHitTester(
       let bestDist = Infinity;
       for (const s of series) {
         for (const sp of s.points) {
-          if (sp.xRaw !== bandX) continue;
+          if (sp.xRaw !== bandX || sp.y === null) continue;
           const py = yAdapter.scale(sp.y);
           const d = Math.abs(py - point.y);
           if (d < bestDist) {
@@ -555,10 +581,19 @@ export function buildCartesianHitTester(
         if (sp !== undefined && sp.xNum < targetNum) lo = mid + 1;
         else hi = mid;
       }
+      // A null sample owns its nearest horizontal interval, even if a
+      // neighbouring observation would fall within the pixel hit radius.
+      const left = s.points[lo - 1];
+      const right = s.points[lo];
+      const leftDx = left ? Math.abs(xAdapter.scale(left.xRaw) - point.x) : Infinity;
+      const rightDx = right ? Math.abs(xAdapter.scale(right.xRaw) - point.x) : Infinity;
+      if ((left?.y === null && leftDx <= rightDx) || (right?.y === null && rightDx <= leftDx)) {
+        continue;
+      }
       // Check the candidate at `lo` and its left neighbour at `lo - 1`.
       for (const idx of [lo - 1, lo]) {
         const sp = s.points[idx];
-        if (sp === undefined) continue;
+        if (sp?.y == null) continue;
         const px = xAdapter.scale(sp.xRaw);
         const py = yAdapter.scale(sp.y);
         const dx = px - point.x;
@@ -584,10 +619,11 @@ export function formatCartesianTooltip(
   yField: string,
   xType: FieldType,
   hit: CartesianHit,
+  utc = false,
 ): string {
   let xStr: string;
   if (xType === 'temporal') {
-    xStr = timeFormat('%b %d, %Y')(hit.point.xRaw as Date);
+    xStr = formatTemporalTooltip(hit.point.xRaw as Date, utc);
   } else if (xType === 'categorical') {
     xStr = hit.point.xRaw as string;
   } else {
@@ -711,11 +747,32 @@ export function toNumber(v: unknown): number | null {
   return null;
 }
 
+/** Build a calendar scale using the same zone for ticks and their labels. */
+export function temporalAdapter(
+  dates: readonly Date[],
+  range: [number, number],
+  utc = false,
+): ScaleAdapter<Date> {
+  const [lo, hi] = extent(dates);
+  const scale = utc ? scaleUtc() : scaleTime();
+  return timeAdapter(scale.domain([lo ?? new Date(0), hi ?? new Date(1)]).range(range));
+}
+
+/** Default date text for the chart's tooltip. */
+export function formatTemporalTooltip(date: Date, utc = false): string {
+  return (utc ? utcFormat : timeFormat)('%b %d, %Y')(date);
+}
+
 /** Coerce a value to a `Date`, or `null` if it can't be parsed. */
-export function toDate(v: unknown): Date | null {
+export function toDate(v: unknown, utc = false): Date | null {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
   if (typeof v === 'string' || typeof v === 'number') {
-    const d = new Date(v);
+    // ECMAScript already treats ISO date-only strings as UTC.
+    const localIso =
+      utc &&
+      typeof v === 'string' &&
+      /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i.test(v);
+    const d = new Date(localIso ? v + 'Z' : v);
     if (!Number.isNaN(d.getTime())) return d;
   }
   return null;

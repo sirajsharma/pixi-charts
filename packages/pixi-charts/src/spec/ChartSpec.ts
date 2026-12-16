@@ -37,6 +37,10 @@ export interface EncodingField {
   field: string;
   /** How to interpret the column. See {@link FieldType}. */
   type: FieldType;
+  /** Optional tick label column for a categorical axis. The field still identifies each band. */
+  labelField?: string;
+  /** Use UTC to interpret timezone-less ISO times and to generate temporal ticks and labels. */
+  utc?: boolean;
 }
 
 /**
@@ -89,6 +93,8 @@ export interface ColorEncoding {
 export interface ChartEncoding {
   /** Positional x-axis encoding. */
   x?: EncodingField;
+  /** Quantitative end of a horizontal range bar. Its start is given by x. */
+  x2?: { field: string };
   /** Positional y-axis encoding. */
   y?: EncodingField;
   /** Color channel (categorical series split). */
@@ -147,6 +153,8 @@ export interface ChartOptions {
   showLegend?: boolean;
   /** Show hover tooltips. Default `true`. */
   showTooltip?: boolean;
+  /** Enable horizontal drag selection on continuous line, area and scatter x axes. */
+  xRangeSelection?: boolean;
   /** Explicit canvas width in CSS pixels. Falls back to container size, then `600`. */
   width?: number;
   /** Explicit canvas height in CSS pixels. Falls back to container size, then `400`. */
