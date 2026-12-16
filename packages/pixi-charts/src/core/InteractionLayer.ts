@@ -351,7 +351,8 @@ export class InteractionLayer<D> {
 
   private updateRange(event: FederatedPointerEvent): boolean {
     const drag = this.drag;
-    if (drag?.pointerId !== event.pointerId) return false;
+    if (!drag) return false;
+    if (drag.pointerId !== event.pointerId) return false;
     if (!drag.active && Math.abs(event.client.x - drag.clientX) < CLICK_MAX_DISTANCE_PX)
       return false;
 
