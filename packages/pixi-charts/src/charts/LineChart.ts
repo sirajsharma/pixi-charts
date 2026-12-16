@@ -177,6 +177,7 @@ export class LineChart extends Chart {
   }
 
   protected override onBeforeUpdate(): void {
+    this.interactionLayer?.cancelRange();
     this.tooltip?.hide();
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
@@ -321,6 +322,7 @@ export class LineChart extends Chart {
     this.drawLines();
 
     this.setupInteractionAndTooltip();
+    if (this.spec.options?.xRangeSelection) this.bindXRange(this.interactionLayer, prep.xAdapter);
 
     this.didInitialRender = true;
   }

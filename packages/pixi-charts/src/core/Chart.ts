@@ -1,5 +1,7 @@
 import { Application } from 'pixi.js';
 
+import type { InteractionLayer } from './InteractionLayer.js';
+import type { ScaleAdapter } from './ScaleAdapter.js';
 import type { TooltipRenderer } from './Tooltip.js';
 
 /** Application callbacks passed alongside a serializable chart spec. */
@@ -44,9 +46,13 @@ export interface UpdateOptions {
  */
 export type ChartEventType = keyof ChartEvents;
 
+/** Ordered x-domain endpoints selected on a numeric or temporal axis. */
+export type ChartRangeSelectEvent = { start: number; end: number } | { start: Date; end: Date };
+
 interface ChartEvents {
   click: ChartClickEvent;
   hover: ChartClickEvent | null;
+  rangeSelect: ChartRangeSelectEvent;
 }
 
 /**
@@ -143,6 +149,7 @@ export abstract class Chart {
   private readonly handlers: { [K in ChartEventType]: Set<ChartEventHandler<K>> } = {
     click: new Set(),
     hover: new Set(),
+    rangeSelect: new Set(),
   };
 
   /**
@@ -277,6 +284,7 @@ export abstract class Chart {
    * calling it (or {@link off}) removes the handler.
    *
    * Hover handlers receive the click payload on movement and null when the hit ends.
+   * Range selection handlers receive the ordered domain endpoints of a completed drag.
    *
    * Handlers are cleared automatically on {@link destroy}.
    *
@@ -340,6 +348,24 @@ export abstract class Chart {
     if (!this.hovered) return;
     this.hovered = false;
     this.emitEvent('hover', null);
+  }
+
+  /** Bind drag endpoints to the current continuous x scale after layout. */
+  protected bindXRange<D, T extends number | string | Date>(
+    layer: InteractionLayer<D> | null,
+    scale: ScaleAdapter<T>,
+  ): void {
+    const invert = scale.invert?.bind(scale);
+    if (!invert) return;
+    layer?.setRangeSelection((left, right) => {
+      const start = invert(left);
+      const end = invert(right);
+      if (typeof start === 'number' && typeof end === 'number') {
+        this.emitEvent('rangeSelect', { start, end });
+      } else if (start instanceof Date && end instanceof Date) {
+        this.emitEvent('rangeSelect', { start, end });
+      }
+    });
   }
 
   /**

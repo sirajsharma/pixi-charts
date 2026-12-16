@@ -253,6 +253,7 @@ import { lineGapsSpec } from '../src/examples/line-gaps';
 import { lineSingleSpec } from '../src/examples/line-single';
 import { pieSpec } from '../src/examples/pie';
 import { scatterCategoricalSpec } from '../src/examples/scatter-categorical';
+import { rangeSelectionSpec } from '../src/examples/range-selection';
 import { scatterContinuousSpec } from '../src/examples/scatter-continuous';
 import { scatterUtcSpec } from '../src/examples/scatter-utc';
 
@@ -293,6 +294,7 @@ const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['barVerticalSpec', barVerticalSpec],
   ['barHorizontalSpec', barHorizontalSpec],
   ['scatterCategoricalSpec', scatterCategoricalSpec],
+  ['rangeSelectionSpec', rangeSelectionSpec],
   ['scatterContinuousSpec', scatterContinuousSpec],
   ['scatterUtcSpec', scatterUtcSpec],
   ['heatmapDenseSpec', heatmapDenseSpec],

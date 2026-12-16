@@ -151,6 +151,8 @@ export interface ChartOptions {
   showLegend?: boolean;
   /** Show hover tooltips. Default `true`. */
   showTooltip?: boolean;
+  /** Enable horizontal drag selection on continuous line, area and scatter x axes. */
+  xRangeSelection?: boolean;
   /** Explicit canvas width in CSS pixels. Falls back to container size, then `600`. */
   width?: number;
   /** Explicit canvas height in CSS pixels. Falls back to container size, then `400`. */

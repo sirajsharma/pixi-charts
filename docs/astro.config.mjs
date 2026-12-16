@@ -59,6 +59,7 @@ export default defineConfig({
         {
           label: 'Interactions',
           items: [
+            { label: 'Range selection', link: '/interactions/range-selection/' },
             { label: 'Click', link: '/interactions/click/' },
             { label: 'Tooltips', link: '/interactions/tooltips/' },
           ],
