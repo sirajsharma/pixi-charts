@@ -319,6 +319,7 @@ export class ScatterChart extends Chart {
   }
 
   protected override onBeforeUpdate(): void {
+    this.interactionLayer?.cancelRange();
     this.tooltip?.hide();
     if (this.hoverAnimationCancel !== null) {
       this.hoverAnimationCancel();
@@ -473,6 +474,7 @@ export class ScatterChart extends Chart {
     );
 
     this.setupInteractionAndTooltip(setup.maxRadius);
+    if (this.spec.options?.xRangeSelection) this.bindXRange(this.interactionLayer, setup.xAdapter);
 
     this.didInitialRender = true;
   }

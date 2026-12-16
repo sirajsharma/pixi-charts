@@ -1,4 +1,4 @@
-import { Container, type FederatedPointerEvent, Sprite, Texture } from 'pixi.js';
+import { Container, Graphics, type FederatedPointerEvent, Sprite, Texture } from 'pixi.js';
 
 /**
  * Maximum distance (in plot-area-local pixels) between pointer-down and
@@ -273,6 +273,11 @@ export class InteractionLayer<D> {
   private readonly state: HoverState<D> = { lastDatum: null, pendingClick: null };
   private _destroyed = false;
 
+  private onRange: ((left: number, right: number) => void) | null = null;
+  private selection: Graphics | null = null;
+  private drag: { pointerId: number; start: number; clientX: number; active: boolean } | null =
+    null;
+
   // Bound handlers — stored so the exact reference can be passed to `.off()`.
   private readonly onPointerMove: (event: FederatedPointerEvent) => void;
   private readonly onPointerDown: (event: FederatedPointerEvent) => void;
@@ -291,12 +296,28 @@ export class InteractionLayer<D> {
     this.sprite = sprite;
 
     this.onPointerMove = (event: FederatedPointerEvent): void => {
+      if (this.updateRange(event)) return;
       this.dispatch('move', event, true);
     };
     this.onPointerDown = (event: FederatedPointerEvent): void => {
+      if (this.drag) return;
+      if (this.onRange && event.button === 0 && event.isPrimary) {
+        this.drag = {
+          pointerId: event.pointerId,
+          start: this.rangeX(event),
+          clientX: event.client.x,
+          active: false,
+        };
+        window.addEventListener('pointercancel', this.onRangeCancel);
+        window.addEventListener('blur', this.cancelRange);
+      }
       this.dispatch('down', event, event.button === 0);
     };
     this.onPointerUp = (event: FederatedPointerEvent): void => {
+      if (this.drag) {
+        if (this.drag.pointerId !== event.pointerId || event.button !== 0) return;
+        if (this.finishRange(event)) return;
+      }
       this.dispatch('up', event, event.button === 0);
     };
     this.onPointerLeave = (event: FederatedPointerEvent): void => {
@@ -307,6 +328,81 @@ export class InteractionLayer<D> {
     sprite.on('pointerdown', this.onPointerDown);
     sprite.on('pointerup', this.onPointerUp);
     sprite.on('pointerleave', this.onPointerLeave);
+  }
+
+  /** Enable horizontal selection and replace the pixel-to-domain callback on redraw. */
+  setRangeSelection(onRange: (left: number, right: number) => void): void {
+    if (!this.onRange) {
+      this.sprite.on('globalpointermove', this.onGlobalMove);
+      this.sprite.on('pointerupoutside', this.onUpOutside);
+      this.sprite.on('pointercancel', this.onRangeCancel);
+    }
+    this.onRange = onRange;
+  }
+
+  private rangeX(event: FederatedPointerEvent): number {
+    const x = event.getLocalPosition(this.sprite).x * this.sprite.scale.x;
+    return Math.max(0, Math.min(this.sprite.width, x));
+  }
+
+  private readonly onGlobalMove = (event: FederatedPointerEvent): void => {
+    if (event.target !== this.sprite) this.updateRange(event);
+  };
+
+  private updateRange(event: FederatedPointerEvent): boolean {
+    const drag = this.drag;
+    if (drag?.pointerId !== event.pointerId) return false;
+    if (!drag.active && Math.abs(event.client.x - drag.clientX) < CLICK_MAX_DISTANCE_PX)
+      return false;
+
+    drag.active = true;
+    this.state.pendingClick = null;
+    if (!this.selection) {
+      this.selection = new Graphics();
+      this.selection.eventMode = 'none';
+      this.sprite.parent?.addChild(this.selection);
+    }
+    const x = this.rangeX(event);
+    this.selection
+      .clear()
+      .rect(Math.min(drag.start, x), 0, Math.abs(drag.start - x), this.sprite.height)
+      .fill({ color: 0x538cda, alpha: 0.24 });
+    return true;
+  }
+
+  private readonly onUpOutside = (event: FederatedPointerEvent): void => {
+    if (event.pointerId === this.drag?.pointerId && event.button === 0) {
+      this.finishRange(event);
+      this.state.pendingClick = null;
+    }
+  };
+
+  private finishRange(event: FederatedPointerEvent): boolean {
+    const start = this.drag?.start;
+    if (start === undefined) return false;
+    const active = this.updateRange(event);
+    const end = this.rangeX(event);
+    this.resetRange();
+    if (active) this.onRange?.(Math.min(start, end), Math.max(start, end));
+    return active;
+  }
+
+  private readonly onRangeCancel = (event: { pointerId: number }): void => {
+    if (event.pointerId === this.drag?.pointerId) this.cancelRange();
+  };
+
+  /** Discard an unfinished gesture when a pointer is cancelled or layout changes. */
+  readonly cancelRange = (): void => {
+    if (!this.drag) return;
+    this.resetRange();
+    this.state.pendingClick = null;
+  };
+
+  private resetRange(): void {
+    this.drag = null;
+    if (this.selection && !this.selection.destroyed) this.selection.clear();
+    window.removeEventListener('pointercancel', this.onRangeCancel);
+    window.removeEventListener('blur', this.cancelRange);
   }
 
   /** `true` once {@link destroy} has run. */
@@ -359,6 +455,14 @@ export class InteractionLayer<D> {
     if (this._destroyed) return;
     this._destroyed = true;
 
+    this.cancelRange();
+    if (this.onRange) {
+      this.sprite.off('globalpointermove', this.onGlobalMove);
+      this.sprite.off('pointerupoutside', this.onUpOutside);
+      this.sprite.off('pointercancel', this.onRangeCancel);
+      this.selection?.destroy();
+      this.onRange = null;
+    }
     this.sprite.off('pointermove', this.onPointerMove);
     this.sprite.off('pointerdown', this.onPointerDown);
     this.sprite.off('pointerup', this.onPointerUp);

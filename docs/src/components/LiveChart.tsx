@@ -12,7 +12,7 @@ interface Props {
    * time from the `render(spec, container)` call to the resolved chart
    * instance — used by the perf page to surface render time.
    */
-  onReady?: (durationMs: number) => void;
+  onReady?: (durationMs: number, chart: Chart) => void;
 }
 
 /**
@@ -86,7 +86,7 @@ export function LiveChart({
         }
         chartRef.current = chart;
         setLoading(false);
-        onReady?.(performance.now() - t0);
+        onReady?.(performance.now() - t0, chart);
       })
       .catch((err: unknown) => {
         if (cancelled) return;

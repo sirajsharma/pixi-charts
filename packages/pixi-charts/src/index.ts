@@ -30,6 +30,7 @@ export {
   type RenderOptions,
   type UpdateOptions,
   type ChartClickEvent,
+  type ChartRangeSelectEvent,
   type ChartEventHandler,
   type ChartEventType,
 } from './core/Chart.js';
