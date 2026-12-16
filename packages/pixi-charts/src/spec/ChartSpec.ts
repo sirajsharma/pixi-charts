@@ -37,6 +37,8 @@ export interface EncodingField {
   field: string;
   /** How to interpret the column. See {@link FieldType}. */
   type: FieldType;
+  /** Use UTC to interpret timezone-less ISO times and to generate temporal ticks and labels. */
+  utc?: boolean;
 }
 
 /**

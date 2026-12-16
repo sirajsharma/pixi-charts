@@ -503,7 +503,7 @@ export class LineChart extends Chart {
     const xField = this.spec.encoding.x?.field ?? 'x';
     const yField = this.spec.encoding.y?.field ?? 'y';
     const xType = this.spec.encoding.x?.type ?? 'quantitative';
-    return formatCartesianTooltip(xField, yField, xType, hit);
+    return formatCartesianTooltip(xField, yField, xType, hit, this.spec.encoding.x?.utc);
   }
 
   /**

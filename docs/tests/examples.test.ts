@@ -251,6 +251,7 @@ import { lineSingleSpec } from '../src/examples/line-single';
 import { pieSpec } from '../src/examples/pie';
 import { scatterCategoricalSpec } from '../src/examples/scatter-categorical';
 import { scatterContinuousSpec } from '../src/examples/scatter-continuous';
+import { scatterUtcSpec } from '../src/examples/scatter-utc';
 
 /**
  * Make a happy-dom element that reports a non-zero size. The chart's first
@@ -289,6 +290,7 @@ const SPECS: readonly (readonly [string, ChartSpec])[] = [
   ['barHorizontalSpec', barHorizontalSpec],
   ['scatterCategoricalSpec', scatterCategoricalSpec],
   ['scatterContinuousSpec', scatterContinuousSpec],
+  ['scatterUtcSpec', scatterUtcSpec],
   ['heatmapDenseSpec', heatmapDenseSpec],
   ['heatmapSparseSpec', heatmapSparseSpec],
   ['pieSpec', pieSpec],

@@ -1,7 +1,7 @@
 import { extent, max as d3max, min as d3min } from 'd3-array';
 import { format as d3format } from 'd3-format';
-import { scaleBand, scaleLinear, scaleTime } from 'd3-scale';
-import { timeFormat } from 'd3-time-format';
+import { scaleBand, scaleLinear, scaleTime, scaleUtc } from 'd3-scale';
+import { timeFormat, utcFormat } from 'd3-time-format';
 
 import { Axis, type AxisOptions } from '../../core/Axis.js';
 import { getCategoricalColor, type CategoricalSchemeName } from '../../core/ColorScheme.js';
@@ -182,7 +182,7 @@ export function buildCartesianScales(
   axisOpts: CartesianAxisOptions = {},
 ): CartesianSetup {
   const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxis } = buildXAxis(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxis } = buildXAxis(series, xType, plotWidth, axisOpts, spec.encoding.x?.utc);
   const { yAdapter, yAxis } = buildYAxis(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxis, yAxis, plotWidth, plotHeight };
 }
@@ -220,7 +220,13 @@ export function buildCartesianAxisPrep(
   axisOpts: CartesianAxisOptions = {},
 ): CartesianAxisPrep {
   const xType = spec.encoding.x?.type ?? 'quantitative';
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(
+    series,
+    xType,
+    plotWidth,
+    axisOpts,
+    spec.encoding.x?.utc,
+  );
   const { yAdapter, yAxisOpts } = buildYAxisOpts(series, plotWidth, plotHeight, axisOpts);
   return { series, xAdapter, yAdapter, xAxisOpts, yAxisOpts, plotWidth, plotHeight };
 }
@@ -244,7 +250,7 @@ function buildSeries(spec: ChartSpec): CartesianSeries[] {
     let xVal: XValue;
     let xNum: number;
     if (xType === 'temporal') {
-      const d = toDate(xRaw);
+      const d = toDate(xRaw, spec.encoding.x?.utc);
       if (d === null) return null;
       xVal = d;
       xNum = d.getTime();
@@ -355,6 +361,7 @@ function buildXAxisOpts(
   xType: FieldType,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
+  utc = false,
 ): { xAdapter: ScaleAdapter<XValue>; xAxisOpts: AxisOptions<XValue> } {
   const showChrome = axisOpts.showAxes ?? true;
   const title = axisOpts.xTitle;
@@ -362,16 +369,12 @@ function buildXAxisOpts(
 
   if (xType === 'temporal') {
     const dates = series.flatMap((s) => s.points.map((p) => p.xRaw as Date));
-    const [a, b] = extent(dates) as [Date | undefined, Date | undefined];
-    const scale = scaleTime()
-      .domain([a ?? new Date(0), b ?? new Date(1)])
-      .range([0, plotWidth]);
-    const adapter = timeAdapter(scale) as unknown as ScaleAdapter<XValue>;
+    const adapter = temporalAdapter(dates, [0, plotWidth], utc) as ScaleAdapter<XValue>;
     const opts: AxisOptions<XValue> = {
       scale: adapter,
       orientation: 'bottom',
       length: plotWidth,
-      tickFormat: (v) => timeFormat('%b %d')(v as Date),
+      tickFormat: adapter.tickFormat(undefined, '%b %d'),
       showChrome,
       ...colorOpts,
       ...(title !== undefined ? { title } : {}),
@@ -428,8 +431,9 @@ function buildXAxis(
   xType: FieldType,
   plotWidth: number,
   axisOpts: CartesianAxisOptions,
+  utc = false,
 ): { xAdapter: ScaleAdapter<XValue>; xAxis: Axis<XValue> } {
-  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts);
+  const { xAdapter, xAxisOpts } = buildXAxisOpts(series, xType, plotWidth, axisOpts, utc);
   return { xAdapter, xAxis: new Axis<XValue>(xAxisOpts) };
 }
 
@@ -584,10 +588,11 @@ export function formatCartesianTooltip(
   yField: string,
   xType: FieldType,
   hit: CartesianHit,
+  utc = false,
 ): string {
   let xStr: string;
   if (xType === 'temporal') {
-    xStr = timeFormat('%b %d, %Y')(hit.point.xRaw as Date);
+    xStr = formatTemporalTooltip(hit.point.xRaw as Date, utc);
   } else if (xType === 'categorical') {
     xStr = hit.point.xRaw as string;
   } else {
@@ -711,11 +716,32 @@ export function toNumber(v: unknown): number | null {
   return null;
 }
 
+/** Build a calendar scale using the same zone for ticks and their labels. */
+export function temporalAdapter(
+  dates: readonly Date[],
+  range: [number, number],
+  utc = false,
+): ScaleAdapter<Date> {
+  const [lo, hi] = extent(dates);
+  const scale = utc ? scaleUtc() : scaleTime();
+  return timeAdapter(scale.domain([lo ?? new Date(0), hi ?? new Date(1)]).range(range));
+}
+
+/** Default date text for the chart's tooltip. */
+export function formatTemporalTooltip(date: Date, utc = false): string {
+  return (utc ? utcFormat : timeFormat)('%b %d, %Y')(date);
+}
+
 /** Coerce a value to a `Date`, or `null` if it can't be parsed. */
-export function toDate(v: unknown): Date | null {
+export function toDate(v: unknown, utc = false): Date | null {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
   if (typeof v === 'string' || typeof v === 'number') {
-    const d = new Date(v);
+    // ECMAScript already treats ISO date-only strings as UTC.
+    const localIso =
+      utc &&
+      typeof v === 'string' &&
+      /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i.test(v);
+    const d = new Date(localIso ? v + 'Z' : v);
     if (!Number.isNaN(d.getTime())) return d;
   }
   return null;

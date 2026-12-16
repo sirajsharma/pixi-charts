@@ -240,7 +240,7 @@ const MockApp = Application as unknown as {
 };
 const MockPC = ParticleContainer as unknown as {
   pcInstances: {
-    particleChildren: { x: number }[];
+    particleChildren: { x: number; y: number }[];
     alpha: number;
     parent: unknown;
     update: ReturnType<typeof vi.fn>;
@@ -563,6 +563,33 @@ function findHoverOverlay(): (typeof MockSprite.sInstances)[number] {
   if (found === undefined) throw new Error('hover overlay sprite not found');
   return found;
 }
+
+it.each(['x', 'y'] as const)(
+  'renders UTC values on the %s axis across the March DST change',
+  async (axis) => {
+    const data = ['2024-03-09', '2024-03-10T00:00', '2024-03-09T16:00:00-08:00', '2024-03-12'].map(
+      (day, i) => ({ day, i }),
+    );
+    const time = { field: 'day', type: 'temporal' as const, utc: true };
+    const number = { field: 'i', type: 'quantitative' as const };
+    const container = makeContainer();
+    const chart = new ScatterChart({
+      container,
+      spec: makeSpec({
+        data,
+        encoding: axis === 'x' ? { x: time, y: number } : { x: number, y: time },
+      }),
+    });
+    await chart.init();
+    const points = MockPC.pcInstances[0]!.particleChildren;
+    const expected = axis === 'x' ? [0, 240, 240, 720] : [536, (536 * 2) / 3, (536 * 2) / 3, 0];
+    points.forEach((p, i) => expect(p[axis]).toBeCloseTo(expected[i]!));
+    expect(MockTxt.instances.map((t) => t.text)).toContain('Mar 12');
+    fireOnInteractionSprite('pointermove', makePointerEvent(points[1]!));
+    expect(container.textContent).toContain('day: Mar 10, 2024');
+    chart.destroy();
+  },
+);
 
 describe('ScatterChart — hover decoration', () => {
   beforeEach(() => {

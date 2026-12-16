@@ -1,7 +1,6 @@
 import { extent } from 'd3-array';
 import { format as d3format } from 'd3-format';
-import { scaleLinear, scaleSqrt, scaleTime } from 'd3-scale';
-import { timeFormat } from 'd3-time-format';
+import { scaleLinear, scaleSqrt } from 'd3-scale';
 import { Container, Graphics, Particle, ParticleContainer, Sprite, type Texture } from 'pixi.js';
 
 import { Axis, type AxisOptions } from '../core/Axis.js';
@@ -19,7 +18,7 @@ import {
   type InteractionEvent,
 } from '../core/InteractionLayer.js';
 import { Legend } from '../core/Legend.js';
-import { linearAdapter, timeAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
+import { linearAdapter, type ScaleAdapter } from '../core/ScaleAdapter.js';
 import { Tooltip } from '../core/Tooltip.js';
 import { tween } from '../core/animation.js';
 import { computeLayout } from '../core/layout.js';
@@ -35,6 +34,8 @@ import {
   resolveMargin,
   resolveWidth,
   stringifyKey,
+  formatTemporalTooltip,
+  temporalAdapter,
   toDate,
   toNumber,
 } from './_shared/cartesian.js';
@@ -568,9 +569,9 @@ export class ScatterChart extends Chart {
     const yTemporal = enc.y?.type === 'temporal';
 
     const readX = (row: Record<string, unknown>): AxisValue | null =>
-      xTemporal ? toDate(row[xField]) : toNumber(row[xField]);
+      xTemporal ? toDate(row[xField], enc.x?.utc) : toNumber(row[xField]);
     const readY = (row: Record<string, unknown>): AxisValue | null =>
-      yTemporal ? toDate(row[yField]) : toNumber(row[yField]);
+      yTemporal ? toDate(row[yField], enc.y?.utc) : toNumber(row[yField]);
 
     // Keep only rows that have a usable (x, y); a point with no position
     // can't be plotted (validation already warned about sparse columns).
@@ -586,11 +587,13 @@ export class ScatterChart extends Chart {
       xTemporal,
       rows.map((r) => r.xv),
       [0, plotWidth],
+      enc.x?.utc,
     );
     const yAdapter = this.buildAdapter(
       yTemporal,
       rows.map((r) => r.yv),
       [plotHeight, 0],
+      enc.y?.utc,
     );
 
     const radiusOf = this.buildSizeScale();
@@ -622,7 +625,7 @@ export class ScatterChart extends Chart {
       scale: xAdapter,
       orientation: 'bottom',
       length: plotWidth,
-      tickFormat: xTemporal ? (v) => timeFormat('%b %d')(v as Date) : (v) => d3format('~g')(v),
+      tickFormat: xTemporal ? xAdapter.tickFormat(undefined, '%b %d') : (v) => d3format('~g')(v),
       showChrome,
       ...chromeColors,
       ...(xTitle !== undefined && xTitle !== '' ? { title: xTitle } : {}),
@@ -631,7 +634,7 @@ export class ScatterChart extends Chart {
       scale: yAdapter,
       orientation: 'left',
       length: plotHeight,
-      tickFormat: yTemporal ? (v) => timeFormat('%b %d')(v as Date) : (v) => d3format('~s')(v),
+      tickFormat: yTemporal ? yAdapter.tickFormat(undefined, '%b %d') : (v) => d3format('~s')(v),
       showGrid,
       gridLength: plotWidth,
       showChrome,
@@ -654,13 +657,10 @@ export class ScatterChart extends Chart {
     temporal: boolean,
     values: readonly AxisValue[],
     range: [number, number],
+    utc = false,
   ): ScaleAdapter<AxisValue> {
     if (temporal) {
-      const [a, b] = extent(values as Date[]);
-      const scale = scaleTime()
-        .domain([a ?? new Date(0), b ?? new Date(1)])
-        .range(range);
-      return timeAdapter(scale) as unknown as ScaleAdapter<AxisValue>;
+      return temporalAdapter(values as Date[], range, utc) as ScaleAdapter<AxisValue>;
     }
     const [a, b] = extent(values as number[]);
     const scale = scaleLinear()
@@ -934,19 +934,19 @@ export class ScatterChart extends Chart {
     const xField = enc.x?.field ?? 'x';
     const yField = enc.y?.field ?? 'y';
     const fmtNum = d3format(',.2~f');
-    const fmt = (field: string, type: string | undefined): string => {
+    const fmt = (field: string, type: string | undefined, utc = false): string => {
       const raw = record.datum[field];
       if (type === 'temporal') {
-        const d = toDate(raw);
-        return d === null ? String(raw) : timeFormat('%b %d, %Y')(d);
+        const d = toDate(raw, utc);
+        return d === null ? String(raw) : formatTemporalTooltip(d, utc);
       }
       const n = toNumber(raw);
       return n === null ? String(raw) : fmtNum(n);
     };
 
     const parts = [
-      `${xField}: ${fmt(xField, enc.x?.type)}`,
-      `${yField}: ${fmt(yField, enc.y?.type)}`,
+      `${xField}: ${fmt(xField, enc.x?.type, enc.x?.utc)}`,
+      `${yField}: ${fmt(yField, enc.y?.type, enc.y?.utc)}`,
     ];
     if (enc.color !== undefined) {
       parts.push(

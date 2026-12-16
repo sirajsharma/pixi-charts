@@ -7,6 +7,7 @@ import { LiveChart } from '../../../components/LiveChart';
 import { SpecBlock } from '../../../components/SpecBlock';
 import { scatterCategoricalSpec } from '../../../examples/scatter-categorical';
 import { scatterContinuousSpec } from '../../../examples/scatter-continuous';
+import { scatterUtcSpec } from '../../../examples/scatter-utc';
 
 Scatter charts plot two quantitative variables as points — the most direct view of joint distribution, and pixi-charts' performance flagship: built for the 100k-point regime via a single batched PixiJS `ParticleContainer` draw call, where per-point Canvas libraries become unresponsive.
 
@@ -50,6 +51,14 @@ The spec:
 <SpecBlock client:only="react" spec={scatterContinuousSpec} dataPreview={4} />
 
 Reach for continuous color when the third variable is itself quantitative (elevation, density, time-of-day, temperature). Reach for size when you want to weight the eye toward higher-magnitude observations — votes, market cap, sample count.
+
+## UTC observations
+
+Set `utc: true` on a temporal axis to use UTC for ISO timestamps without an offset, calendar ticks, and default tooltip dates. Timestamps with offsets, epoch milliseconds, and JavaScript dates retain their instants. The setting applies independently to each scatter axis and to the horizontal axis on line and area charts.
+
+<LiveChart client:only="react" spec={scatterUtcSpec} height={300} ariaLabel="Four observations from March 9 through March 12 on a UTC time axis" />
+
+<SpecBlock client:only="react" spec={scatterUtcSpec} dataPreview={4} />
 
 ## Notes
 
