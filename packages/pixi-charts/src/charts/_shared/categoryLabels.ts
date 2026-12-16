@@ -7,8 +7,9 @@ export function categoryLabels(spec: ChartSpec, encoding?: EncodingField): (key:
   if (encoding?.labelField !== undefined) {
     for (const row of spec.data) {
       const key = String(row[encoding.field]);
-      const value = row[encoding.labelField];
-      if (value != null && !labels.has(key)) labels.set(key, String(value));
+      if (!labels.has(key) && row[encoding.labelField] != null) {
+        labels.set(key, String(row[encoding.labelField]));
+      }
     }
   }
   return (key) => labels.get(key) ?? key;
