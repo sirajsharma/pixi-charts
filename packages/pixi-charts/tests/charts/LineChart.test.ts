@@ -1,7 +1,7 @@
 import { scaleBand, scaleLinear } from 'd3-scale';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { setMediaMatch } from '../setup.js';
+import { MockResizeObserver, setMediaMatch } from '../setup.js';
 
 /**
  * Mock pixi.js at the module boundary. happy-dom has no WebGL — a real
@@ -653,12 +653,14 @@ describe('createLineHitTester — band x-axis', () => {
  * (page) coordinate.
  */
 interface PointerEvt {
+  pointerId: number;
+  isPrimary: boolean;
   button: number;
   client: { x: number; y: number };
   getLocalPosition: (s: unknown) => { x: number; y: number };
 }
 function makePointerEvent(local: { x: number; y: number }, client = local): PointerEvt {
-  return { button: 0, client, getLocalPosition: () => local };
+  return { button: 0, isPrimary: true, pointerId: 1, client, getLocalPosition: () => local };
 }
 function fireOnInteractionSprite(eventName: string, evt: PointerEvt): void {
   // The InteractionLayer's hit-test sprite is the only Sprite the chart
@@ -974,6 +976,105 @@ describe('LineChart — axis-rendering options', () => {
     await chart.init();
     const match = MockText.instances.filter((t) => t.text === 'Value');
     expect(match).toHaveLength(1);
+    chart.destroy();
+  });
+});
+
+describe('LineChart — x range selection', () => {
+  const options = { xRangeSelection: true, margin: { left: 120, right: 80 } };
+  const data = [
+    { x: 0, y: 0 },
+    { x: 100, y: 100 },
+  ];
+  function fire(kind: string, x: number, y = 150) {
+    fireOnInteractionSprite(kind, makePointerEvent({ x, y }, { x: x + 120, y: y + 20 }));
+  }
+
+  it('inverts a reverse drag through the rendered scale after margins and resize', async () => {
+    const container = makeContainer();
+    const chart = new LineChart({ container, spec: makeSpec({ data, options }) });
+    await chart.init();
+    const range = vi.fn();
+    chart.on('rangeSelect', range);
+    for (const width of [800, 1000]) {
+      Object.defineProperty(container, 'clientWidth', { value: width, configurable: true });
+      MockResizeObserver.instances[0]!.trigger([]);
+      const plotWidth = width - 200;
+      fire('pointerdown', plotWidth * 0.75);
+      fire('pointermove', plotWidth * 0.25);
+      fire('pointerup', plotWidth * 0.25);
+      expect(range).toHaveBeenLastCalledWith({ start: 25, end: 75 });
+    }
+    expect(range).toHaveBeenCalledTimes(2);
+    chart.destroy();
+  });
+
+  it('inverts irregular dates between observations and clamps an outside release', async () => {
+    const day = 86_400_000;
+    const spec = makeSpec({
+      options,
+      data: [
+        { x: new Date(0), y: 0 },
+        { x: new Date(day), y: 2 },
+        { x: new Date(day * 20), y: 8 },
+      ],
+      encoding: { x: { field: 'x', type: 'temporal' }, y: { field: 'y', type: 'quantitative' } },
+    });
+    const chart = new LineChart({ container: makeContainer(), spec });
+    await chart.init();
+    const range = vi.fn();
+    chart.on('rangeSelect', range);
+    fire('pointerdown', 150);
+    fire('pointermove', 450);
+    fire('pointerup', 450);
+    expect(range).toHaveBeenLastCalledWith({ start: new Date(5 * day), end: new Date(15 * day) });
+    fire('pointerdown', 300);
+    fire('pointerleave', 601);
+    fire('globalpointermove', 650);
+    fire('pointerupoutside', 700);
+    expect(range).toHaveBeenLastCalledWith({ start: new Date(10 * day), end: new Date(20 * day) });
+    expect(range).toHaveBeenCalledTimes(2);
+    chart.destroy();
+  });
+
+  it('shows the rectangle at five CSS pixels and removes it on cancellation', async () => {
+    const chart = new LineChart({ container: makeContainer(), spec: makeSpec({ data, options }) });
+    await chart.init();
+    const range = vi.fn();
+    chart.on('rangeSelect', range);
+    const count = MockGraphics.gInstances.length;
+    fire('pointerdown', 100);
+    fire('pointermove', 104);
+    expect(MockGraphics.gInstances).toHaveLength(count);
+    fire('pointermove', 105);
+    const overlay = MockGraphics.gInstances[count]! as MockGfx & { rect: ReturnType<typeof vi.fn> };
+    expect(overlay.rect).toHaveBeenCalledWith(100, 0, 5, 536);
+    const clears = overlay.clearCalls;
+    fire('pointercancel', 105);
+    expect(overlay.clearCalls).toBeGreaterThan(clears);
+    fire('pointerup', 200);
+    expect(range).not.toHaveBeenCalled();
+    chart.destroy();
+  });
+
+  it.each([true, false])('preserves clicks with xRangeSelection=%s', async (enabled) => {
+    const chart = new LineChart({
+      container: makeContainer(),
+      spec: makeSpec({ data, options: { ...options, xRangeSelection: enabled } }),
+    });
+    await chart.init();
+    const click = vi.fn();
+    const range = vi.fn();
+    chart.on('click', click);
+    chart.on('rangeSelect', range);
+    fire('pointerdown', 0, 536);
+    fire('pointerup', 0, 536);
+    expect(click).toHaveBeenCalledTimes(1);
+    fire('pointerdown', 0, 536);
+    fire('pointermove', 5, 536);
+    fire('pointerup', 5, 536);
+    expect(click).toHaveBeenCalledTimes(enabled ? 1 : 2);
+    expect(range).toHaveBeenCalledTimes(enabled ? 1 : 0);
     chart.destroy();
   });
 });

@@ -76,6 +76,7 @@ const chartOptionsSchema = z.object({
   title: z.string().optional(),
   showLegend: z.boolean().optional(),
   showTooltip: z.boolean().optional(),
+  xRangeSelection: z.boolean().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
   margin: marginSchema.optional(),

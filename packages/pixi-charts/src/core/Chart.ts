@@ -1,5 +1,7 @@
 import { Application } from 'pixi.js';
 
+import type { InteractionLayer } from './InteractionLayer.js';
+import type { ScaleAdapter } from './ScaleAdapter.js';
 import type { TooltipRenderer } from './Tooltip.js';
 
 /** Application callbacks passed alongside a serializable chart spec. */
@@ -39,10 +41,16 @@ export interface UpdateOptions {
 
 /**
  * Event types the public {@link Chart.on} / {@link Chart.off} API accepts.
- * Currently only `'click'`. Kept as a string-literal union so additional
- * events (e.g. `'hover'`) can be added without breaking the API shape.
  */
-export type ChartEventType = 'click';
+export type ChartEventType = keyof ChartEvents;
+
+/** Ordered x-domain endpoints selected on a numeric or temporal axis. */
+export type ChartRangeSelectEvent = { start: number; end: number } | { start: Date; end: Date };
+
+interface ChartEvents {
+  click: ChartClickEvent;
+  rangeSelect: ChartRangeSelectEvent;
+}
 
 /**
  * Payload fired to handlers registered via {@link Chart.on}`('click', ...)`.
@@ -78,8 +86,8 @@ export interface ChartClickEvent {
   series?: string;
 }
 
-/** Handler signature for {@link Chart.on}`('click', handler)`. */
-export type ChartEventHandler = (event: ChartClickEvent) => void;
+/** Handler for a chart event. Defaults to the click payload for existing callers. */
+export type ChartEventHandler<K extends ChartEventType = 'click'> = (event: ChartEvents[K]) => void;
 
 /**
  * Abstract base class for every chart in `pixi-charts`.
@@ -135,11 +143,10 @@ export abstract class Chart {
   private resizeObserver: ResizeObserver | null = null;
   private activeTweens: (() => void)[] = [];
 
-  /**
-   * Click handlers registered via {@link on}. Cleared on {@link destroy}.
-   * @internal
-   */
-  private clickHandlers = new Set<ChartEventHandler>();
+  private readonly handlers: { [K in ChartEventType]: Set<ChartEventHandler<K>> } = {
+    click: new Set(),
+    rangeSelect: new Set(),
+  };
 
   /**
    * Carries {@link UpdateOptions} from {@link update} into the next
@@ -239,11 +246,7 @@ export abstract class Chart {
    * Register a handler for a chart event. Returns an unsubscribe function;
    * calling it (or {@link off}) removes the handler.
    *
-   * Currently only `'click'` is supported. Handlers receive a
-   * {@link ChartClickEvent} describing the clicked datum, its index, the
-   * plot-area-local pixel position, and (for multi-series charts) the
-   * series name. The library reports the click; what it means is up to
-   * the consumer — pair with {@link update} to build drilldown.
+   * Range selection handlers receive the ordered domain endpoints of a completed drag.
    *
    * Handlers are cleared automatically on {@link destroy}.
    *
@@ -255,41 +258,51 @@ export abstract class Chart {
    * // later: off();   //  or:  chart.off('click', handler);
    * ```
    */
-  on(_event: 'click', handler: ChartEventHandler): () => void {
-    this.clickHandlers.add(handler);
+  on<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): () => void {
+    this.handlers[event].add(handler);
     return () => {
-      this.clickHandlers.delete(handler);
+      this.off(event, handler);
     };
   }
 
-  /**
-   * Remove a previously registered click handler. No-op if the handler
-   * wasn't registered, or after {@link destroy}.
-   */
-  off(_event: 'click', handler: ChartEventHandler): void {
-    this.clickHandlers.delete(handler);
+  /** Remove a previously registered event handler. */
+  off<K extends ChartEventType>(event: K, handler: ChartEventHandler<K>): void {
+    this.handlers[event].delete(handler);
   }
 
-  /**
-   * Invoke every registered click handler with the given event. Each
-   * handler is invoked in a try/catch so one throwing handler does not
-   * block the others (errors are logged via `console.error`).
-   *
-   * Subclasses call this from their {@link import('./InteractionLayer.js').InteractionLayer} `onEvent`
-   * handler when the layer emits a `click`.
-   *
-   * @internal
-   */
-  protected emitClick(event: ChartClickEvent): void {
+  /** Notify event subscribers, isolating errors in individual handlers. */
+  protected emitEvent<K extends ChartEventType>(type: K, event: ChartEvents[K]): void {
     if (this._destroyed) return;
-    for (const handler of this.clickHandlers) {
+    for (const handler of this.handlers[type]) {
       try {
         handler(event);
       } catch (err) {
-        // Surface handler errors without breaking other handlers.
-        console.error('pixi-charts: click handler threw', err);
+        console.error(`pixi-charts: ${type} handler threw`, err);
       }
     }
+  }
+
+  /** Notify click subscribers. */
+  protected emitClick(event: ChartClickEvent): void {
+    this.emitEvent('click', event);
+  }
+
+  /** Bind drag endpoints to the current continuous x scale after layout. */
+  protected bindXRange<D, T extends number | string | Date>(
+    layer: InteractionLayer<D> | null,
+    scale: ScaleAdapter<T>,
+  ): void {
+    const invert = scale.invert?.bind(scale);
+    if (!invert) return;
+    layer?.setRangeSelection((left, right) => {
+      const start = invert(left);
+      const end = invert(right);
+      if (typeof start === 'number' && typeof end === 'number') {
+        this.emitEvent('rangeSelect', { start, end });
+      } else if (start instanceof Date && end instanceof Date) {
+        this.emitEvent('rangeSelect', { start, end });
+      }
+    });
   }
 
   /**
@@ -406,7 +419,7 @@ export abstract class Chart {
     this._destroyed = true;
 
     this.cancelAllTweens();
-    this.clickHandlers.clear();
+    for (const handlers of Object.values(this.handlers)) handlers.clear();
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
