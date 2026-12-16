@@ -54,6 +54,7 @@ export interface HeatmapCell {
   color: number;
   /** Original `data` row. */
   datum: Record<string, unknown>;
+  index: number;
 }
 
 export interface HeatmapChartOptions extends RenderOptions {
@@ -364,8 +365,9 @@ export class HeatmapChart extends Chart {
       yCat: string;
       value: number;
       datum: Record<string, unknown>;
+      index: number;
     }[] = [];
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const v = toNumber(row[valueField]);
       if (v === null) continue;
       const xCat = String(row[xField]);
@@ -378,7 +380,7 @@ export class HeatmapChart extends Chart {
         ySeen.add(yCat);
         yCategories.push(yCat);
       }
-      rawCells.push({ xCat, yCat, value: v, datum: row });
+      rawCells.push({ xCat, yCat, value: v, datum: row, index });
     }
 
     this.xCategories = xCategories;
@@ -464,6 +466,7 @@ export class HeatmapChart extends Chart {
         value: raw.value,
         color,
         datum: raw.datum,
+        index: raw.index,
       };
       let row = cellMap.get(raw.xCat);
       if (row === undefined) {
@@ -675,7 +678,7 @@ export class HeatmapChart extends Chart {
       this.clearHover();
       return;
     }
-    this.emitDatum(event.type, this.spec.data, event.datum.datum, event.position);
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

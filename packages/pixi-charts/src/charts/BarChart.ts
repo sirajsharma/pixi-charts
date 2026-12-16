@@ -78,6 +78,7 @@ export interface BarRecord {
   category: string;
   value: number;
   datum: Record<string, unknown>;
+  index: number;
   color: number;
 }
 
@@ -563,7 +564,7 @@ export class BarChart extends Chart {
     const records: BarRecord[] = [];
     const categories: string[] = [];
     const seenCat = new Set<string>();
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const value = toNumber(row[valueField]);
       if (value === null) continue;
       const category = String(row[categoryField]);
@@ -575,7 +576,7 @@ export class BarChart extends Chart {
         colorField === undefined
           ? getCategoricalColor(scheme, 0)
           : getCategoricalColor(scheme, colorIndex.get(stringifyKey(row[colorField])) ?? 0);
-      records.push({ category, value, datum: row, color });
+      records.push({ category, value, datum: row, index, color });
     }
 
     // Value-axis domain: anchor at zero when all values are non-negative,
@@ -868,7 +869,7 @@ export class BarChart extends Chart {
       this.clearHover();
       return;
     }
-    this.emitDatum(event.type, this.spec.data, event.datum.datum, event.position);
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

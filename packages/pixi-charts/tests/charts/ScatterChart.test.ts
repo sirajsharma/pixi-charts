@@ -450,8 +450,8 @@ describe('ScatterChart — size resolution', () => {
 
 describe('buildScatterHitTester', () => {
   const records: ScatterRecord[] = [
-    { x: 10, y: 10, radius: 4, color: 1, datum: { id: 'a' } },
-    { x: 90, y: 90, radius: 4, color: 2, datum: { id: 'b' } },
+    { x: 10, y: 10, radius: 4, color: 1, index: 0, datum: { id: 'a' } },
+    { x: 90, y: 90, radius: 4, color: 2, index: 1, datum: { id: 'b' } },
   ];
   const index = new SpatialIndex<ScatterRecord>(records.map((r) => ({ x: r.x, y: r.y, datum: r })));
 

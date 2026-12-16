@@ -414,8 +414,8 @@ describe('BarChart — baseline projection', () => {
 
 describe('buildBarHitTester', () => {
   const records: BarRecord[] = [
-    { category: 'A', value: 10, datum: { name: 'A', count: 10 }, color: 1 },
-    { category: 'B', value: 30, datum: { name: 'B', count: 30 }, color: 2 },
+    { category: 'A', value: 10, index: 0, datum: { name: 'A', count: 10 }, color: 1 },
+    { category: 'B', value: 30, index: 1, datum: { name: 'B', count: 30 }, color: 2 },
   ];
 
   it('vertical: a point inside a bar returns its record; outside returns null', () => {

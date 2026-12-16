@@ -552,9 +552,9 @@ describe('createLineHitTester — continuous x-axis', () => {
       color: 0x111111,
       downsampled: false,
       points: [
-        { xNum: 0, xRaw: 0, y: 10, datum: { x: 0, y: 10 } },
-        { xNum: 10, xRaw: 10, y: 20, datum: { x: 10, y: 20 } },
-        { xNum: 20, xRaw: 20, y: 30, datum: { x: 20, y: 30 } },
+        { index: 0, xNum: 0, xRaw: 0, y: 10, datum: { x: 0, y: 10 } },
+        { index: 1, xNum: 10, xRaw: 10, y: 20, datum: { x: 10, y: 20 } },
+        { index: 2, xNum: 20, xRaw: 20, y: 30, datum: { x: 20, y: 30 } },
       ],
     },
   ];
@@ -582,13 +582,13 @@ describe('createLineHitTester — continuous x-axis', () => {
         name: 'A',
         color: 0xaaaaaa,
         downsampled: false,
-        points: [{ xNum: 5, xRaw: 5, y: 10, datum: { x: 5, y: 10 } }],
+        points: [{ index: 0, xNum: 5, xRaw: 5, y: 10, datum: { x: 5, y: 10 } }],
       },
       {
         name: 'B',
         color: 0xbbbbbb,
         downsampled: false,
-        points: [{ xNum: 5, xRaw: 5, y: 25, datum: { x: 5, y: 25 } }],
+        points: [{ index: 1, xNum: 5, xRaw: 5, y: 25, datum: { x: 5, y: 25 } }],
       },
     ];
     const tester = createLineHitTester(series2, xAdapter as never, yAdapter, 50);
@@ -606,9 +606,9 @@ describe('createLineHitTester — band x-axis', () => {
         color: 0,
         downsampled: false,
         points: [
-          { xNum: 0, xRaw: 'A', y: 10, datum: {} },
-          { xNum: 1, xRaw: 'B', y: 20, datum: {} },
-          { xNum: 2, xRaw: 'C', y: 30, datum: {} },
+          { index: 0, xNum: 0, xRaw: 'A', y: 10, datum: {} },
+          { index: 1, xNum: 1, xRaw: 'B', y: 20, datum: {} },
+          { index: 2, xNum: 2, xRaw: 'C', y: 30, datum: {} },
         ],
       },
     ];
@@ -631,7 +631,7 @@ describe('createLineHitTester — band x-axis', () => {
         name: '',
         color: 0,
         downsampled: false,
-        points: [{ xNum: 0, xRaw: 'A', y: 10, datum: {} }],
+        points: [{ index: 0, xNum: 0, xRaw: 'A', y: 10, datum: {} }],
       },
     ];
     const xScale = scaleBand().domain(['A']).range([0, 100]).padding(0);

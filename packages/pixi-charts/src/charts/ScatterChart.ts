@@ -89,6 +89,7 @@ export interface ScatterRecord {
   radius: number;
   color: number;
   datum: Record<string, unknown>;
+  index: number;
 }
 
 /** Continuous-legend descriptor (quantitative colour). @internal */
@@ -578,12 +579,13 @@ export class ScatterChart extends Chart {
 
     // Keep only rows that have a usable (x, y); a point with no position
     // can't be plotted (validation already warned about sparse columns).
-    const rows: { row: Record<string, unknown>; xv: AxisValue; yv: AxisValue }[] = [];
-    for (const row of this.spec.data) {
+    const rows: { row: Record<string, unknown>; index: number; xv: AxisValue; yv: AxisValue }[] =
+      [];
+    for (const [index, row] of this.spec.data.entries()) {
       const xv = readX(row);
       const yv = readY(row);
       if (xv === null || yv === null) continue;
-      rows.push({ row, xv, yv });
+      rows.push({ row, index, xv, yv });
     }
 
     const xAdapter = this.buildAdapter(
@@ -600,7 +602,7 @@ export class ScatterChart extends Chart {
     const radiusOf = this.buildSizeScale();
 
     let maxRadius = 0;
-    const records: ScatterRecord[] = rows.map(({ row, xv, yv }) => {
+    const records: ScatterRecord[] = rows.map(({ row, index, xv, yv }) => {
       const radius = radiusOf(row);
       if (radius > maxRadius) maxRadius = radius;
       return {
@@ -609,6 +611,7 @@ export class ScatterChart extends Chart {
         radius,
         color: colorOf(row),
         datum: row,
+        index,
       };
     });
 
@@ -924,7 +927,7 @@ export class ScatterChart extends Chart {
       this.clearHover();
       return;
     }
-    this.emitDatum(event.type, this.spec.data, event.datum.datum, event.position);
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

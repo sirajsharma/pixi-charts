@@ -71,6 +71,7 @@ export interface CartesianPoint {
   y: number;
   /** Original row, preserved for tooltips and click datum. */
   datum: Record<string, unknown>;
+  index: number;
 }
 
 type CartesianGap = Omit<CartesianPoint, 'y'> & { y: null };
@@ -242,7 +243,7 @@ function buildSeries(spec: ChartSpec): DrawableCartesianSeries[] {
   const scheme =
     (spec.encoding.color?.scheme as CategoricalSchemeName | undefined) ?? DEFAULT_COLOR_SCHEME;
 
-  const transform = (row: Record<string, unknown>, bandIndex: number): CartesianSample | null => {
+  const transform = (row: Record<string, unknown>, index: number): CartesianSample | null => {
     const yRaw = row[yField];
     const y = toNumber(yRaw);
     if (y === null && yRaw !== null) return null;
@@ -257,29 +258,27 @@ function buildSeries(spec: ChartSpec): DrawableCartesianSeries[] {
       xNum = d.getTime();
     } else if (xType === 'categorical') {
       xVal = String(xRaw);
-      xNum = bandIndex;
+      xNum = index;
     } else {
       const n = toNumber(xRaw);
       if (n === null) return null;
       xVal = n;
       xNum = n;
     }
-    return { xRaw: xVal, xNum, y, datum: row };
+    return { xRaw: xVal, xNum, y, datum: row, index };
   };
 
-  const grouped = new Map<string, Record<string, unknown>[]>();
-  if (colorField !== undefined) {
-    for (const row of spec.data) {
-      const key = stringifyKey(row[colorField]);
-      let arr = grouped.get(key);
-      if (arr === undefined) {
-        arr = [];
-        grouped.set(key, arr);
-      }
-      arr.push(row);
+  const grouped = new Map<string, CartesianSample[]>();
+  if (colorField === undefined) grouped.set('', []);
+  for (const [index, row] of spec.data.entries()) {
+    const key = colorField === undefined ? '' : stringifyKey(row[colorField]);
+    let group = grouped.get(key);
+    if (group === undefined) {
+      group = [];
+      grouped.set(key, group);
     }
-  } else {
-    grouped.set('', spec.data.slice());
+    const sample = transform(row, index);
+    if (sample !== null) group.push(sample);
   }
 
   // Sort alphabetically so the legend and color assignment are deterministic
@@ -300,12 +299,7 @@ function buildSeries(spec: ChartSpec): DrawableCartesianSeries[] {
 
   const out: DrawableCartesianSeries[] = [];
   seriesNames.forEach((name, seriesIdx) => {
-    const rows = grouped.get(name) ?? [];
-    const samples: CartesianSample[] = [];
-    rows.forEach((row, i) => {
-      const sp = transform(row, i);
-      if (sp !== null) samples.push(sp);
-    });
+    const samples = grouped.get(name) ?? [];
     // Sort points by xNum so the line/area is drawn in order regardless of
     // the input ordering. Stable enough across categorical/quantitative/
     // temporal because xNum is a single numeric per point.

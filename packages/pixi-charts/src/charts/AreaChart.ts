@@ -499,7 +499,7 @@ export class AreaChart extends Chart {
     }
     this.emitDatum(
       event.type,
-      this.spec.data,
+      event.datum.point.index,
       event.datum.point.datum,
       event.position,
       event.datum.series.name,

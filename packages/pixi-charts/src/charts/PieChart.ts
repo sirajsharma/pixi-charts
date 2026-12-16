@@ -59,6 +59,7 @@ export interface PieSlice {
   startAngle: number;
   endAngle: number;
   datum: Record<string, unknown>;
+  index: number;
 }
 
 /** One legend entry: a distinct slice label and its swatch color. */
@@ -438,10 +439,11 @@ export class PieChart extends Chart {
       category: string;
       value: number;
       datum: Record<string, unknown>;
+      index: number;
       colorKey: string | null;
     }
     const pending: Pending[] = [];
-    for (const row of this.spec.data) {
+    for (const [index, row] of this.spec.data.entries()) {
       const value = toNumber(row[valueField]);
       if (value === null || value <= 0) {
         // A negative or zero slice has no visible angular extent. Skip so
@@ -454,6 +456,7 @@ export class PieChart extends Chart {
         category,
         value,
         datum: row,
+        index,
         colorKey: colorField === undefined ? null : stringifyKey(row[colorField]),
       });
     }
@@ -508,6 +511,7 @@ export class PieChart extends Chart {
         startAngle,
         endAngle,
         datum: p.datum,
+        index: p.index,
       });
       cursor = endAngle;
     });
@@ -635,7 +639,7 @@ export class PieChart extends Chart {
       this.clearHover();
       return;
     }
-    this.emitDatum(event.type, this.spec.data, event.datum.datum, event.position);
+    this.emitDatum(event.type, event.datum.index, event.datum.datum, event.position);
   }
 
   /** @internal */

@@ -230,9 +230,9 @@ describe('buildCartesianHitTester — continuous x-axis', () => {
       color: 0,
       downsampled: false,
       points: [
-        { xNum: 0, xRaw: 0, y: 0, datum: {} },
-        { xNum: 10, xRaw: 10, y: 100, datum: {} },
-        { xNum: 20, xRaw: 20, y: 50, datum: {} },
+        { index: 0, xNum: 0, xRaw: 0, y: 0, datum: {} },
+        { index: 1, xNum: 10, xRaw: 10, y: 100, datum: {} },
+        { index: 2, xNum: 20, xRaw: 20, y: 50, datum: {} },
       ],
     },
   ];
@@ -261,8 +261,8 @@ describe('buildCartesianHitTester — band x-axis', () => {
         color: 0,
         downsampled: false,
         points: [
-          { xNum: 0, xRaw: 'a', y: 10, datum: {} },
-          { xNum: 1, xRaw: 'b', y: 20, datum: {} },
+          { index: 0, xNum: 0, xRaw: 'a', y: 10, datum: {} },
+          { index: 1, xNum: 1, xRaw: 'b', y: 20, datum: {} },
         ],
       },
     ];
@@ -282,7 +282,7 @@ describe('buildCartesianHitTester — band x-axis', () => {
 describe('formatCartesianTooltip', () => {
   const mk = (xRaw: number | string | Date, y: number): CartesianHit => ({
     series: { name: 's', color: 0, downsampled: false, points: [] },
-    point: { xNum: 0, xRaw, y, datum: {} },
+    point: { index: 0, xNum: 0, xRaw, y, datum: {} },
   });
 
   it('formats a quantitative x', () => {

@@ -64,9 +64,7 @@ export interface ChartClickEvent {
    */
   datum: Record<string, unknown>;
   /**
-   * Index of {@link datum} in the chart's current `data` array, or `-1`
-   * if it could not be located (e.g. the data was replaced between the
-   * hit-test and event emission — should not happen in practice).
+   * Source index of this observation in the chart's current `data` array.
    */
   index: number;
   /**
@@ -290,7 +288,7 @@ export abstract class Chart {
   /** Publish the datum used by both pointer interactions. */
   protected emitDatum(
     type: 'click' | 'hover',
-    rows: readonly Record<string, unknown>[],
+    index: number,
     datum: Record<string, unknown>,
     position: ChartClickEvent['position'],
     series?: string,
@@ -299,7 +297,7 @@ export abstract class Chart {
     if (this.handlers[type].size === 0) return;
     this.emitEvent(type, {
       datum,
-      index: rows.indexOf(datum),
+      index,
       position,
       ...(series ? { series } : {}),
     });

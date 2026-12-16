@@ -435,6 +435,7 @@ describe('HeatmapChart — hit-testing', () => {
       cellMap.set(xCat, row);
     }
     row.set(yCat, {
+      index: 0,
       xCategory: xCat,
       yCategory: yCat,
       value,
