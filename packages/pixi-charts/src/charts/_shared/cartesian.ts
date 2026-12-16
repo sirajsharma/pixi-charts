@@ -15,7 +15,7 @@ import {
   type ScaleAdapter,
 } from '../../core/ScaleAdapter.js';
 import type { ChartSpec, FieldType } from '../../spec/ChartSpec.js';
-import { lttb, type DataPoint } from '../../utils/lttb.js';
+import { lttb } from '../../utils/lttb.js';
 
 /**
  * Internal module: logic shared between `LineChart`, `AreaChart`, and any
@@ -73,13 +73,21 @@ export interface CartesianPoint {
   datum: Record<string, unknown>;
 }
 
+type CartesianGap = Omit<CartesianPoint, 'y'> & { y: null };
+type CartesianSample = CartesianPoint | CartesianGap;
+
 /** A named series (one line or one filled area). */
 export interface CartesianSeries {
   name: string;
   color: number;
-  points: CartesianPoint[];
+  points: CartesianSample[];
   /** Whether this series was downsampled via LTTB. */
   downsampled: boolean;
+}
+
+export interface DrawableCartesianSeries extends CartesianSeries {
+  /** Contiguous observations, separated by explicit null samples. */
+  runs: CartesianPoint[][];
 }
 
 /** Hit-test result carried out of the InteractionLayer to the tooltip. */
@@ -165,7 +173,7 @@ export function buildCartesianSetup(
  * count (and therefore whether a legend is needed) before knowing the final
  * plot dimensions — relevant because the legend reduces plot width.
  */
-export function buildCartesianSeries(spec: ChartSpec): CartesianSeries[] {
+export function buildCartesianSeries(spec: ChartSpec): DrawableCartesianSeries[] {
   return buildSeries(spec);
 }
 
@@ -225,7 +233,7 @@ export function buildCartesianAxisPrep(
 }
 
 /** Convert raw spec data into typed, grouped, sorted, downsampled series. */
-function buildSeries(spec: ChartSpec): CartesianSeries[] {
+function buildSeries(spec: ChartSpec): DrawableCartesianSeries[] {
   const xField = spec.encoding.x?.field ?? '';
   const yField = spec.encoding.y?.field ?? '';
   const xType = spec.encoding.x?.type ?? 'quantitative';
@@ -234,10 +242,10 @@ function buildSeries(spec: ChartSpec): CartesianSeries[] {
   const scheme =
     (spec.encoding.color?.scheme as CategoricalSchemeName | undefined) ?? DEFAULT_COLOR_SCHEME;
 
-  const transform = (row: Record<string, unknown>, bandIndex: number): CartesianPoint | null => {
+  const transform = (row: Record<string, unknown>, bandIndex: number): CartesianSample | null => {
     const yRaw = row[yField];
     const y = toNumber(yRaw);
-    if (y === null) return null;
+    if (y === null && yRaw !== null) return null;
 
     const xRaw = row[xField];
     let xVal: XValue;
@@ -290,39 +298,55 @@ function buildSeries(spec: ChartSpec): CartesianSeries[] {
     );
   }
 
-  const out: CartesianSeries[] = [];
+  const out: DrawableCartesianSeries[] = [];
   seriesNames.forEach((name, seriesIdx) => {
     const rows = grouped.get(name) ?? [];
-    let points: CartesianPoint[] = [];
+    const samples: CartesianSample[] = [];
     rows.forEach((row, i) => {
       const sp = transform(row, i);
-      if (sp !== null) points.push(sp);
+      if (sp !== null) samples.push(sp);
     });
     // Sort points by xNum so the line/area is drawn in order regardless of
     // the input ordering. Stable enough across categorical/quantitative/
     // temporal because xNum is a single numeric per point.
-    points.sort((a, b) => a.xNum - b.xNum);
+    samples.sort((a, b) => a.xNum - b.xNum);
 
     let downsampled = false;
-    if (points.length > DOWNSAMPLE_THRESHOLD) {
-      const reduced = lttb(
-        points.map<DataPoint>((p) => ({ x: p.xNum, y: p.y })),
-        DOWNSAMPLE_TARGET,
-      );
-      // Re-pair the LTTB output back to CartesianPoints by xNum lookup.
-      const byXNum = new Map(points.map((p) => [p.xNum, p]));
-      points = reduced
-        .map((d) => byXNum.get(d.x))
-        .filter((p): p is CartesianPoint => p !== undefined);
-      downsampled = true;
+    const points: CartesianSample[] = [];
+    const runs: CartesianPoint[][] = [];
+    let run: CartesianPoint[] = [];
+    const flush = (): void => {
+      if (run.length === 0) return;
+      if (samples.length > DOWNSAMPLE_THRESHOLD) {
+        const target = Math.max(3, Math.round((DOWNSAMPLE_TARGET * run.length) / samples.length));
+        if (run.length > target) {
+          run = lttb(
+            run.map((p) => ({ x: p.xNum, y: p.y, point: p })),
+            target,
+          ).map((p) => p.point);
+          downsampled = true;
+        }
+      }
+      runs.push(run);
+      for (const point of run) points.push(point);
+      run = [];
+    };
+    for (const sample of samples) {
+      if (sample.y === null) {
+        flush();
+        points.push(sample);
+      } else {
+        run.push(sample);
+      }
     }
+    flush();
 
     const color =
       seriesNames.length > 1
         ? getCategoricalColor(scheme, seriesIdx)
         : getCategoricalColor(scheme, 0);
 
-    out.push({ name, color, points, downsampled });
+    out.push({ name, color, points, runs, downsampled });
   });
 
   return out;
@@ -449,7 +473,7 @@ function buildYAxisOpts(
   plotHeight: number,
   axisOpts: CartesianAxisOptions,
 ): { yAdapter: ScaleAdapter<number>; yAxisOpts: AxisOptions<number> } {
-  const ys = series.flatMap((s) => s.points.map((p) => p.y));
+  const ys = series.flatMap((s) => s.points.map((p) => p.y).filter((y): y is number => y !== null));
   const minY = d3min(ys) ?? 0;
   const maxY = d3max(ys) ?? 1;
   const domain: [number, number] = minY >= 0 ? [0, maxY] : [minY, maxY];
@@ -508,7 +532,11 @@ export function buildCartesianHitTester(
       let bandX: string | null = null;
       for (const dom of xAdapter.ticks()) {
         const px = xAdapter.scale(dom);
-        if (point.x >= px && point.x <= px + bandwidth) {
+        if (
+          point.x >= px &&
+          (point.x < px + bandwidth ||
+            (point.x === xAdapter.range()[1] && point.x === px + bandwidth))
+        ) {
           bandX = dom as string;
           break;
         }
@@ -519,7 +547,7 @@ export function buildCartesianHitTester(
       let bestDist = Infinity;
       for (const s of series) {
         for (const sp of s.points) {
-          if (sp.xRaw !== bandX) continue;
+          if (sp.xRaw !== bandX || sp.y === null) continue;
           const py = yAdapter.scale(sp.y);
           const d = Math.abs(py - point.y);
           if (d < bestDist) {
@@ -559,10 +587,19 @@ export function buildCartesianHitTester(
         if (sp !== undefined && sp.xNum < targetNum) lo = mid + 1;
         else hi = mid;
       }
+      // A null sample owns its nearest horizontal interval, even if a
+      // neighbouring observation would fall within the pixel hit radius.
+      const left = s.points[lo - 1];
+      const right = s.points[lo];
+      const leftDx = left ? Math.abs(xAdapter.scale(left.xRaw) - point.x) : Infinity;
+      const rightDx = right ? Math.abs(xAdapter.scale(right.xRaw) - point.x) : Infinity;
+      if ((left?.y === null && leftDx <= rightDx) || (right?.y === null && rightDx <= leftDx)) {
+        continue;
+      }
       // Check the candidate at `lo` and its left neighbour at `lo - 1`.
       for (const idx of [lo - 1, lo]) {
         const sp = s.points[idx];
-        if (sp === undefined) continue;
+        if (sp?.y == null) continue;
         const px = xAdapter.scale(sp.xRaw);
         const py = yAdapter.scale(sp.y);
         const dx = px - point.x;

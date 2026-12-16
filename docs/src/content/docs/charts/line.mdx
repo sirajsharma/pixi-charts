@@ -6,6 +6,7 @@ description: Visualize trends over an ordered, continuous variable.
 import { LiveChart } from '../../../components/LiveChart';
 import { SpecBlock } from '../../../components/SpecBlock';
 import { lineSingleSpec } from '../../../examples/line-single';
+import { lineGapsSpec } from '../../../examples/line-gaps';
 import { lineMultiSpec } from '../../../examples/line-multi';
 
 Line charts visualize trends over an ordered, continuous variable — time, generations, sequential measurements.
@@ -35,6 +36,14 @@ They're the *wrong* pick for sparse irregular data — gaps in time-ordered data
 `size` and `value` are not used by line charts.
 
 See [`ChartEncoding`](/api/interfaces/chartencoding/), [`EncodingField`](/api/interfaces/encodingfield/), and [`ColorEncoding`](/api/interfaces/colorencoding/) in the API reference for the full type shapes, or [`LineChart`](/api/classes/linechart/) for the imperative API.
+
+## Missing observations
+
+Use an explicit `null` measurement to mark a missing observation. Its date stays on the axis and breaks the line. A single observation between gaps appears as a dot. Area charts use the same rule and close each filled segment at the baseline.
+
+<LiveChart client:only="react" spec={lineGapsSpec} height={300} ariaLabel="Seven days of readings with a two-day run and one isolated observation" />
+
+<SpecBlock client:only="react" spec={lineGapsSpec} dataPreview={7} />
 
 ## Multi-series
 

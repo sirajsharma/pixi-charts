@@ -55,6 +55,7 @@ import {
   DEFAULT_WIDTH,
   buildCartesianHitTester,
   buildCartesianSetup,
+  buildCartesianSeries,
   formatCartesianTooltip,
   resolveHeight,
   resolveMargin,
@@ -345,5 +346,59 @@ describe('resolve helpers', () => {
     expect(resolveWidth(spec(), el(640, 480))).toBe(640);
     expect(resolveWidth(spec(), el(0, 0))).toBe(DEFAULT_WIDTH);
     expect(resolveHeight(spec(), el(0, 0))).toBe(DEFAULT_HEIGHT);
+  });
+});
+
+describe('explicit null observations', () => {
+  it('retains the seven dates and rejects nearby hits in gaps after sorting', () => {
+    const data = [null, 0, 5, null, 3, null, null].map((y, i) => ({
+      x: new Date(Date.UTC(2024, 2, 9 + i)),
+      y,
+    }));
+    const chartSpec = spec({
+      data: [...data].reverse(),
+      encoding: {
+        x: { field: 'x', type: 'temporal' },
+        y: { field: 'y', type: 'quantitative' },
+      },
+    });
+    const { series, xAdapter, yAdapter } = buildCartesianSetup(chartSpec, 60, 100);
+    expect(series[0]!.points.map((p) => p.xRaw)).toEqual(data.map((row) => row.x));
+    expect(xAdapter.scale(data[0]!.x)).toBe(0);
+    expect(xAdapter.scale(data[6]!.x)).toBe(60);
+    const hit = buildCartesianHitTester(series, xAdapter, yAdapter, 20);
+    for (const row of data) {
+      const result = hit({ x: xAdapter.scale(row.x), y: yAdapter.scale(row.y ?? 3) });
+      if (row.y === null) expect(result).toBeNull();
+      else expect(result?.point.datum).toBe(row);
+    }
+  });
+
+  it('splits series independently, including entirely missing series', () => {
+    const data = [
+      { x: 1, y: null, group: 'a' },
+      { x: 0, y: 1, group: 'a' },
+      { x: 2, y: 1, group: 'a' },
+      { x: 0, y: null, group: 'b' },
+      { x: 1, y: null, group: 'b' },
+      { x: 2, y: null, group: 'b' },
+    ];
+    const { encoding } = spec();
+    const [a, b] = buildCartesianSeries(
+      spec({ data, encoding: { ...encoding, color: { field: 'group' } } }),
+    );
+    expect(a!.runs.map((run) => run.map((p) => p.xNum))).toEqual([[0], [2]]);
+    expect(b!.runs).toEqual([]);
+    expect(b!.points).toHaveLength(3);
+  });
+
+  it('retains both endpoints of each run through LTTB', () => {
+    const data = Array.from({ length: 16001 }, (_, x) => ({ x, y: x === 8000 ? null : x % 7 }));
+    const [series] = buildCartesianSeries(spec({ data }));
+    expect(series!.downsampled).toBe(true);
+    expect(series!.runs.map((run) => [run[0]!.xNum, run[run.length - 1]!.xNum])).toEqual([
+      [0, 7999],
+      [8001, 16000],
+    ]);
   });
 });

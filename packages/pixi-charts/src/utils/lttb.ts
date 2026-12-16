@@ -38,12 +38,12 @@ export interface DataPoint {
  *
  * Pure: no side effects, no mutation of `data`.
  */
-export function lttb(data: readonly DataPoint[], threshold: number): DataPoint[] {
+export function lttb<T extends DataPoint>(data: readonly T[], threshold: number): T[] {
   if (threshold >= data.length || threshold < 3) {
     return data.slice();
   }
 
-  const sampled: DataPoint[] = [];
+  const sampled: T[] = [];
   const bucketSize = (data.length - 2) / (threshold - 2);
 
   // Always include the first point as the anchor.
