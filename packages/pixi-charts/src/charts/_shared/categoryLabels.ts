@@ -8,7 +8,16 @@ export function categoryLabels(spec: ChartSpec, encoding?: EncodingField): (key:
     for (const row of spec.data) {
       const key = String(row[encoding.field]);
       const value = row[encoding.labelField];
-      if (value != null && !labels.has(key)) labels.set(key, String(value));
+      if (value != null && !labels.has(key)) {
+        const label =
+          typeof value === 'string' ||
+          typeof value === 'number' ||
+          typeof value === 'boolean' ||
+          typeof value === 'bigint'
+            ? String(value)
+            : JSON.stringify(value);
+        labels.set(key, label);
+      }
     }
   }
   return (key) => labels.get(key) ?? key;
