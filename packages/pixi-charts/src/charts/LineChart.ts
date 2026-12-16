@@ -142,18 +142,6 @@ export class LineChart extends Chart {
   }
 
   /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher can hand consumers a
-   * fully-rendered chart back.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
-  }
-
-  /**
    * Destroy every owned primitive in addition to the base-class teardown.
    * Idempotent.
    */

@@ -151,6 +151,8 @@ export abstract class Chart {
    */
   private pendingUpdateOptions: UpdateOptions | undefined;
 
+  private ready: Promise<void> | undefined;
+  private abortInit: (() => void) | undefined;
   private _initialized = false;
   private _destroyed = false;
 
@@ -172,40 +174,70 @@ export abstract class Chart {
   }
 
   /**
-   * Creates the PIXI Application, attaches its canvas to the container, and
-   * starts observing the container for size changes.
-   *
-   * PIXI v8 requires `await app.init(...)` — this is why initialisation is
-   * separate from construction. After this resolves, {@link render} may be
-   * called by the subclass (or by the user).
-   *
-   * Calling `init()` more than once is a no-op.
+   * Attaches the Pixi canvas and resolves after the first frame has been drawn.
+   * With enter animation enabled, this is the initial animation frame. Set
+   * `animation.enter: false` to await final geometry. All calls share the
+   * same result. Destroying the chart before drawing rejects with AbortError.
    */
-  async init(): Promise<void> {
-    if (this._initialized || this._destroyed) return;
+  init(): Promise<void> {
+    this.ready ??= new Promise<void>((resolve, reject) => {
+      this.abortInit = () => {
+        reject(new DOMException('Chart was destroyed before drawing', 'AbortError'));
+      };
+      if (this._destroyed) {
+        this.abortInit();
+        this.abortInit = undefined;
+        return;
+      }
+      this.initialize().then(resolve, reject);
+    });
+    return this.ready;
+  }
 
+  private async initialize(): Promise<void> {
     const width = this.initialWidth ?? this.container.clientWidth;
     const height = this.initialHeight ?? this.container.clientHeight;
 
     const app = new Application();
-    await app.init({
-      width,
-      height,
-      antialias: true,
-      autoDensity: true,
-      resolution: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
-      backgroundAlpha: 0,
-    });
-    this.app = app;
+    try {
+      await app.init({
+        width,
+        height,
+        antialias: true,
+        autoDensity: true,
+        resolution: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        backgroundAlpha: 0,
+      });
+      if (this._destroyed) {
+        app.destroy({ removeView: true }, { children: true, texture: false });
+        return;
+      }
+      this.app = app;
 
-    this.container.appendChild(app.canvas);
+      this.container.appendChild(app.canvas);
 
-    this.resizeObserver = new ResizeObserver(() => {
-      this.handleResize();
-    });
-    this.resizeObserver.observe(this.container);
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.container);
 
-    this._initialized = true;
+      this.render();
+      if (this.destroyed) return;
+      app.render();
+      this._initialized = true;
+    } catch (error) {
+      this.abortInit = undefined;
+      // Pixi can reject before allocating a renderer.
+      if ('renderer' in app) this.app = app;
+      try {
+        this.destroy();
+      } catch (cleanupError) {
+        console.error('pixi-charts: failed to release chart resources', cleanupError);
+      }
+      throw error;
+    } finally {
+      this.abortInit = undefined;
+    }
   }
 
   /**
@@ -298,8 +330,7 @@ export abstract class Chart {
    * - {@link update} after the data has been swapped, with
    *   {@link UpdateOptions} forwarded through {@link pendingUpdateOptions}.
    * - The {@link ResizeObserver} callback when the container resizes.
-   * - The subclass's own `init()` after `super.init()` resolves, to draw
-   *   the first frame.
+   * - Initial scene construction before the first Pixi frame.
    *
    * Funnelling every redraw through one method keeps the
    * `cancelAllTweens()` ordering, the destroyed/app guards, and the
@@ -404,6 +435,8 @@ export abstract class Chart {
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
+    this.abortInit?.();
+    this.abortInit = undefined;
 
     this.cancelAllTweens();
     this.clickHandlers.clear();

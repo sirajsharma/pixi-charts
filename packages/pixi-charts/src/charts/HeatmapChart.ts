@@ -224,18 +224,6 @@ export class HeatmapChart extends Chart {
   }
 
   /**
-   * Override of {@link Chart.init}: after the PIXI Application is ready,
-   * runs the first render so the spec dispatcher hands back a fully-
-   * rendered chart.
-   */
-  override async init(): Promise<void> {
-    await super.init();
-    if (!this.destroyed) {
-      this.render();
-    }
-  }
-
-  /**
    * Destroy every owned primitive plus the GPU-backed texture, in addition
    * to the base-class teardown. Idempotent.
    */
